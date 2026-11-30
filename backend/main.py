@@ -19,13 +19,15 @@ from collections.abc import Iterator
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, Request, Response
+from fastapi import Depends, FastAPI, File, Header, Request, Response, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 
+import agent
 import config
 import db
+import ingestar_conocimiento
 import schemas
 import seed
 import service
@@ -48,19 +50,31 @@ ETIQUETAS = [
     {"name": "turnos", "description": "Reservar, listar, cancelar y cerrar turnos (INV-01, INV-02, INV-03, RN-06)."},
     {"name": "catálogo", "description": "Servicios, horario laboral y disponibilidad. Lecturas públicas."},
     {"name": "agenda", "description": "Bloqueos, auditoría y métricas del profesional o del administrador."},
+    {"name": "asistente", "description": "Agente con herramientas y base de conocimiento vectorial (§14, INV-04 a INV-06)."},
 ]
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Al arrancar: crea el esquema de spec §4.1 en `turnos.db` si no existe y lo siembra si está vacío."""
+    """Al arrancar: crea el esquema de spec §4.1 en `turnos.db` si no existe y lo siembra si está vacía.
+
+    También indexa `politicas_consultorio.md` en ChromaDB si todavía no está (§14.4). Si la base de conocimiento
+    no está disponible, el backend arranca igual: los turnos no dependen de ella.
+    """
     seed.sembrar_si_vacia(config.DB_PATH)
+    if config.INDEXAR_AL_ARRANCAR:
+        try:
+            r = ingestar_conocimiento.asegurar_documento_base()
+            if r:
+                print(f"[conocimiento] {r['documento']}: {r['fragmentos']} fragmentos indexados")
+        except ErrorDominio as e:
+            print(f"[conocimiento] {e.codigo}: {e.mensaje}")
     yield
 
 
 app = FastAPI(
     title="Sistema de Turnos",
-    version="2.3.2",
+    version="3.0.0",
     description=DESCRIPCION_API,
     openapi_tags=ETIQUETAS,
     lifespan=lifespan,
@@ -296,3 +310,32 @@ def metricas(conn: Conexion, yo: Actor, desde: str, hasta: str, profesional_id: 
     Un `PROFESIONAL` solo ve las suyas.
     """
     return service.metricas(conn, yo, desde, hasta, profesional_id)
+
+
+# ================================================================ asistente (§14)
+@app.post("/api/chat", tags=["asistente"], summary="Conversar con el agente",
+          response_model=schemas.ChatOut, responses=schemas.errores(401, 422, 503))
+def chat(body: schemas.ChatIn, conn: Conexion, yo: ActorOpcional) -> dict[str, Any]:
+    """§14.3 · El agente responde usando herramientas reales: catálogo, disponibilidad, turnos, reservas,
+    cancelaciones y la base de conocimiento.
+
+    - Actúa como el usuario de `X-Usuario-Id`, con sus permisos. Sin encabezado solo consulta (catálogo,
+      disponibilidad y políticas).
+    - `tools_usadas` lista cada herramienta ejecutada, con su resultado o su código de error de la §7 (INV-04).
+    - Un error de negocio (por ejemplo `SLOT_UNAVAILABLE`) **no** es un error HTTP: responde `200` y el agente
+      lo explica (INV-05).
+    - `fuentes`: fragmentos de documentos usados (INV-06).
+    - `503 AGENT_UNAVAILABLE`: falta `ANTHROPIC_API_KEY` o el modelo no responde.
+    """
+    return agent.responder(conn, yo, body.mensaje, [h.model_dump() for h in body.historial])
+
+
+@app.post("/api/conocimiento", tags=["asistente"], summary="Cargar un documento a la base de conocimiento",
+          status_code=201, response_model=schemas.ConocimientoOut, responses=schemas.errores(401, 403, 422, 503))
+def cargar_conocimiento(yo: Actor, archivo: UploadFile = File(description="Archivo .md o .txt")) -> dict[str, Any]:
+    """§14.4 · Solo `ADMIN`. Fragmenta el archivo y lo indexa en ChromaDB, sin reiniciar el servidor.
+
+    Si ya había un documento con el mismo nombre, se reemplaza por completo (`reemplazado = true`).
+    La próxima consulta al agente ya puede recuperarlo.
+    """
+    return ingestar_conocimiento.cargar_documento(yo, archivo.filename, archivo.file.read())

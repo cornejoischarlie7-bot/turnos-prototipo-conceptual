@@ -19,17 +19,17 @@
 
 <script type="text/babel">
 /* =====================================================================
-   Turnos Pro — Capa 1 (Frontend) de la Fase 2 (plan.md §3.1), contrato spec v2.1.0
+   Turnos Pro — Capa 1 (Frontend) de la Fase 2 (plan.md §3.1), contrato spec v3.0.0
    Derivado de index.html, que queda sin cambios como prototipo de la Fase 1.
    Secciones: 1 Config · 2 API · 3 Tiempo · 4 Ayudas visuales ·
               5 Usuarios locales · 6 UI compartida · 7 Vista Cliente ·
-              8 Vista Administrador · 9 App
+              8 Vista Administrador · 9 Asistente IA (§14) · 10 App
    Turnos, servicios, horarios, disponibilidad, bloqueos, auditoría y métricas vienen
    del Backend (spec §11). La UI no decide si una acción es válida: muestra lo que
    responde el servidor.
    Se sirve en http://localhost:5500 (no con doble clic: CORS necesita un origen HTTP).
    ===================================================================== */
-const { useState, useMemo, useEffect, useCallback, createContext, useContext } = React;
+const { useState, useMemo, useEffect, useCallback, useRef, createContext, useContext } = React;
 
 /* ============================ 1. CONFIG ============================ */
 // Solo para ayudas visuales (deshabilitar botones, armar la grilla). Decide el Backend.
@@ -54,13 +54,14 @@ class ApiError extends Error {
 }
 // Toda solicitud lleva el actor en X-Usuario-Id (spec D-06). Los errores llegan como
 // { error: { codigo, mensaje } } (spec §11.1). Sin respuesta del servidor → OFFLINE.
-async function api(path, { actorId, method = 'GET', body } = {}) {
+// `form` (FormData) envía un archivo: el navegador arma el Content-Type multipart con su separador.
+async function api(path, { actorId, method = 'GET', body, form } = {}) {
   let res;
   try {
     res = await fetch(API_BASE + path, {
       method,
-      headers: { 'Content-Type': 'application/json', 'X-Usuario-Id': actorId },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      headers: form ? { 'X-Usuario-Id': actorId } : { 'Content-Type': 'application/json', 'X-Usuario-Id': actorId },
+      body: form ?? (body === undefined ? undefined : JSON.stringify(body)),
     });
   } catch {
     throw new ApiError('OFFLINE', `Sin conexión con el servidor (${API_BASE}).`, 0);
@@ -98,6 +99,9 @@ const Api = {
   auditoria: (actorId) => api('/api/auditoria', { actorId }),
   metricas: (actorId, desde, hasta, profesionalId) =>
     api(`/api/metricas?${qs({ desde: toIso(desde), hasta: toIso(hasta), profesional_id: profesionalId })}`, { actorId }),
+  // §14 (v3.0.0) · asistente y base de conocimiento
+  chat: (actorId, mensaje, historial) => api('/api/chat', { actorId, method: 'POST', body: { mensaje, historial } }),
+  cargarConocimiento: (actorId, form) => api('/api/conocimiento', { actorId, method: 'POST', form }),
 };
 // Turno de la API (spec §11.2) → forma que usa la UI. El rol de quien canceló no es campo
 // de Turno (plan §4): se deduce del usuario en cancelado_por_id.
@@ -158,7 +162,7 @@ const USERS = [
   { id: ID.admin, role: 'ADMIN', nombre: 'Admin General', email: 'admin@turnospro.test', telefono: '+5491100000000', emailVerificado: true },
   { id: ID.p1, role: 'PROFESIONAL', nombre: 'Dra. Ana Martínez', email: 'ana@turnospro.test', telefono: '+5491100000001', emailVerificado: true },
   { id: ID.p2, role: 'PROFESIONAL', nombre: 'Dr. Bruno Salas', email: 'bruno@turnospro.test', telefono: '+5491100000002', emailVerificado: true },
-  { id: ID.p3, role: 'PROFESIONAL', nombre: 'Lic. Carla Ibáñez', email: 'carla@turnospro.test', telefono: '+5491100000003', emailVerificado: true },
+  { id: ID.p3, role: 'PROFESIONAL', nombre: 'Dra. Carla Ibáñez', email: 'carla@turnospro.test', telefono: '+5491100000003', emailVerificado: true },
   { id: ID.c1, role: 'CLIENTE', nombre: 'Lucía Fernández', email: 'lucia@mail.test', telefono: '+5491155550101', emailVerificado: true },
   { id: ID.c2, role: 'CLIENTE', nombre: 'Martín Gómez', email: 'martin@mail.test', telefono: '+5491155550102', emailVerificado: false },
   { id: ID.c3, role: 'CLIENTE', nombre: 'Sofía Ruiz', email: 'sofia@mail.test', telefono: '+5491155550103', emailVerificado: true },
@@ -188,6 +192,9 @@ const ICONS = {
   trash: <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />,
   info: <><circle cx="12" cy="12" r="10" /><path d="M12 16v-4M12 8h.01" /></>,
   server: <><rect width="20" height="8" x="2" y="2" rx="2" /><rect width="20" height="8" x="2" y="14" rx="2" /><path d="M6 6h.01M6 18h.01" /></>,
+  bot: <><rect width="16" height="12" x="4" y="8" rx="2" /><path d="M12 8V4H8M2 14h2M20 14h2M9 13v2M15 13v2" /></>,
+  send: <><path d="m22 2-7 20-4-9-9-4Z" /><path d="M22 2 11 13" /></>,
+  upload: <><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><path d="m17 8-5-5-5 5M12 3v12" /></>,
 };
 function Icon({ name, size = 16, className = '' }) {
   return (
@@ -938,7 +945,133 @@ function AdminView() {
   );
 }
 
-/* ============================ 9. APP ============================ */
+/* ============================ 9. ASISTENTE IA (spec §14) ============================ */
+// El agente actúa como el usuario elegido arriba (X-Usuario-Id). La conversación vive en el navegador y se
+// reenvía en cada mensaje (D-14). Si el agente reservó o canceló, se recargan los turnos del Backend.
+const HERRAMIENTA = {
+  consultar_politicas: '📚 Políticas', listar_servicios: '🗂️ Servicios', consultar_disponibilidad: '🕒 Disponibilidad',
+  consultar_turnos: '📋 Turnos', reservar_turno: '✅ Reservar', cancelar_turno: '🚫 Cancelar',
+};
+const SUGERENCIAS = ['¿Qué obras sociales atienden?', '¿Qué horarios libres hay mañana en cardiología?', 'Mostrame mis turnos',
+  '¿Hasta cuándo puedo cancelar un turno?'];
+
+function ToolUsada({ t }) {
+  const detalle = t.ok ? { argumentos: t.argumentos, resultado: t.resultado } : { argumentos: t.argumentos, mensaje: t.mensaje };
+  return (
+    <details className={`rounded-md border text-xs ${t.ok ? 'border-slate-200 dark:border-slate-700' : 'border-amber-300 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-950/30'}`}>
+      <summary className="cursor-pointer select-none px-2 py-1">
+        <span className="font-medium">{HERRAMIENTA[t.herramienta] || t.herramienta}</span>
+        <span className={`ml-2 font-mono ${t.ok ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-800 dark:text-amber-200'}`}>{t.ok ? 'ok' : t.codigo}</span>
+      </summary>
+      <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all border-t border-slate-200 dark:border-slate-700 px-2 py-1 font-mono text-[11px]">{JSON.stringify(detalle, null, 2)}</pre>
+    </details>
+  );
+}
+
+function CargarConocimiento({ actorId, esAdmin }) {
+  const [archivo, setArchivo] = useState(null);
+  const [res, setRes] = useState(null);       // { ok, data } | { ok: false, error }
+  const [busy, setBusy] = useState(false);
+  const input = useRef(null);
+  const subir = async (e) => {
+    e.preventDefault();
+    if (!archivo) return;
+    setBusy(true); setRes(null);
+    const form = new FormData();
+    form.append('archivo', archivo);
+    try { setRes({ ok: true, data: await Api.cargarConocimiento(actorId, form) }); setArchivo(null); if (input.current) input.current.value = ''; }
+    catch (err) { setRes({ ok: false, error: err }); }
+    setBusy(false);
+  };
+  return (
+    <details className="rounded-lg border border-slate-200 dark:border-slate-700">
+      <summary className="cursor-pointer select-none px-3 py-2 text-sm font-medium">📚 Cargar Conocimiento (.md / .txt)</summary>
+      <form onSubmit={subir} className="space-y-2 border-t border-slate-200 dark:border-slate-700 p-3">
+        <p className={`text-xs ${muted}`}>El documento se divide en fragmentos y se indexa en ChromaDB. El asistente puede usarlo en la próxima pregunta, sin reiniciar el servidor. Si ya existe un documento con el mismo nombre, se reemplaza.</p>
+        {!esAdmin && <Notice tone="warn" icon="lock">Solo un administrador puede cargar documentos: con este usuario el servidor responde 403.</Notice>}
+        <div className="flex flex-wrap items-center gap-2">
+          <input ref={input} type="file" accept=".md,.txt,text/markdown,text/plain" onChange={(e) => { setArchivo(e.target.files[0] || null); setRes(null); }}
+            className="text-sm file:mr-2 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-sm dark:file:bg-slate-800" />
+          <button className={btnPrimary} disabled={!archivo || busy}><Icon name="upload" />{busy ? 'Indexando…' : 'Indexar'}</button>
+        </div>
+        {res?.ok && <Notice tone="ok" icon="checkCircle"><b>{res.data.documento}</b>: {res.data.fragmentos} fragmentos indexados{res.data.reemplazado ? ' (reemplazó la versión anterior)' : ''}.</Notice>}
+        {res && !res.ok && <ErrorNotice error={res.error} />}
+      </form>
+    </details>
+  );
+}
+
+function AsistentePanel({ actor, onCambios }) {
+  const [mensajes, setMensajes] = useState([]);   // { rol: 'usuario' | 'asistente', contenido, tools, fuentes, error }
+  const [texto, setTexto] = useState('');
+  const [busy, setBusy] = useState(false);
+  const fin = useRef(null);
+  useEffect(() => { fin.current?.scrollIntoView({ block: 'nearest' }); }, [mensajes, busy]);
+
+  const enviar = async (m) => {
+    m = m.trim();
+    if (!m || busy) return;
+    const historial = mensajes.filter((x) => !x.error).slice(-20).map(({ rol, contenido }) => ({ rol, contenido }));
+    setMensajes((prev) => [...prev, { rol: 'usuario', contenido: m }]);
+    setTexto(''); setBusy(true);
+    try {
+      const r = await Api.chat(actor.id, m, historial);
+      setMensajes((prev) => [...prev, { rol: 'asistente', contenido: r.respuesta, tools: r.tools_usadas, fuentes: r.fuentes }]);
+      if (r.tools_usadas.some((t) => t.ok && (t.herramienta === 'reservar_turno' || t.herramienta === 'cancelar_turno'))) await onCambios();
+    } catch (err) {
+      setMensajes((prev) => [...prev, { rol: 'asistente', contenido: err.message, error: err }]);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <section className={`${card} p-4 space-y-3`} aria-label="Asistente IA de Turnos">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="flex items-center gap-2 font-semibold"><Icon name="bot" size={18} />Asistente IA de Turnos</h2>
+        <span className={`text-xs ${muted}`}>Hablás como <b>{actor.nombre}</b> ({actor.role}). Usa las reglas reales del sistema y los documentos del centro.</span>
+        {mensajes.length > 0 && <button className={`${btnGhost} ml-auto py-1`} onClick={() => setMensajes([])}>Nueva conversación</button>}
+      </div>
+
+      <div className="max-h-[28rem] min-h-[8rem] overflow-y-auto space-y-3 rounded-lg bg-slate-50 dark:bg-slate-950/50 p-3" aria-live="polite">
+        {mensajes.length === 0 && (
+          <div className="space-y-2">
+            <p className={`text-sm ${muted}`}>Preguntá por coberturas, horarios o políticas, o pedí reservar y cancelar turnos.</p>
+            <div className="flex flex-wrap gap-2">{SUGERENCIAS.map((s) => <button key={s} className={`${btnGhost} py-1 text-xs`} onClick={() => enviar(s)}>{s}</button>)}</div>
+          </div>
+        )}
+        {mensajes.map((m, i) => m.rol === 'usuario'
+          ? <div key={i} className="ml-auto max-w-[85%] w-fit rounded-2xl rounded-br-sm bg-indigo-600 px-3 py-2 text-sm text-white whitespace-pre-wrap">{m.contenido}</div>
+          : m.error ? <div key={i} className="max-w-[85%]"><ErrorNotice error={m.error} /></div>
+          : (
+            <div key={i} className="max-w-[85%] space-y-2">
+              <div className="w-fit rounded-2xl rounded-bl-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm whitespace-pre-wrap">{m.contenido}</div>
+              {m.tools.length > 0 && (
+                <div className="space-y-1">
+                  <div className={`text-[11px] font-semibold uppercase tracking-wide ${muted}`}>Herramientas usadas ({m.tools.length})</div>
+                  {m.tools.map((t, j) => <ToolUsada key={j} t={t} />)}
+                </div>
+              )}
+              {m.fuentes.length > 0 && (
+                <div className={`text-xs ${muted}`}>Fuentes: {m.fuentes.map((f) => `${f.documento} › ${f.seccion} (${f.similitud.toFixed(2)})`).join(' · ')}</div>
+              )}
+            </div>
+          ))}
+        {busy && <div className={`text-sm ${muted} animate-pulse`}>El asistente está consultando el sistema…</div>}
+        <div ref={fin} />
+      </div>
+
+      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); enviar(texto); }}>
+        <input className={inputCls} value={texto} onChange={(e) => setTexto(e.target.value)} maxLength={2000}
+          placeholder="Escribí tu consulta…" aria-label="Mensaje para el asistente" disabled={busy} />
+        <button className={btnPrimary} disabled={busy || !texto.trim()}><Icon name="send" />Enviar</button>
+      </form>
+
+      <CargarConocimiento actorId={actor.id} esAdmin={actor.role === 'ADMIN'} />
+    </section>
+  );
+}
+
+/* ============================ 10. APP ============================ */
 function App() {
   const [now, setNow] = useState(() => Date.now());
   const [datos, setDatos] = useState({ turnos: [], services: [], horarios: [], blocks: [] });
@@ -1041,6 +1174,8 @@ function App() {
           </Notice>
         )}
         {view === 'cliente' ? <ClientView key={clientId} /> : <AdminView key={adminId} />}
+        {conexion !== 'offline' && <AsistentePanel key={viewerId} actor={USERS.find((u) => u.id === viewerId)}
+          onCambios={async () => { await refresh(); toast('info', 'El asistente modificó un turno: la agenda se actualizó.'); }} />}
       </main>
       <Toasts toasts={toasts} />
     </AppCtx.Provider>

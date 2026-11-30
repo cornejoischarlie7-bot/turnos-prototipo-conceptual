@@ -29,9 +29,9 @@ from tests.conftest import AHORA, como
 BASE_REAL = Path(config.__file__).resolve().parent / "turnos.db"
 LOCAL = AHORA.astimezone(config.ZONA_OPERACION)
 
-# Test 1 y 2 — mañana (jueves) 12:00 con la Lic. Ibáñez (p3, s5 de 30 min, atiende de 9 a 13).
+# Test 1 y 2 — mañana (jueves) 12:00 con la Dra. Ibáñez (p3, s5 Consulta dermatológica de 30 min, atiende de 9 a 13).
 MANANA = a_iso(LOCAL.replace(hour=12) + timedelta(days=1))
-# Test 3 y 4 — hoy 15:00, dentro de 5 h, con la Dra. Martínez (p1, s1 de 30 min, atiende de 14 a 18).
+# Test 3 y 4 — hoy 15:00, dentro de 5 h, con la Dra. Martínez (p1, s1 Consulta de clínica médica de 30 min, atiende de 14 a 18).
 EN_5_HORAS = a_iso(AHORA + timedelta(hours=5))
 
 

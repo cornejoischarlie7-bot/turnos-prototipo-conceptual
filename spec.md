@@ -2,15 +2,44 @@
 
 | Campo | Valor |
 |---|---|
-| Versión | 2.3.2 (Clase 5 — Matriz de tests, casos de borde e integración con el frontend) |
-| Versión anterior | 2.3.1 (casos de borde); 2.3.0 (matriz de tests); 2.2.0 (arquitectura en tres capas); 2.1.0 (contrato ampliado); 2.0.0 (contrato de turnos); 0.1.0 (MVP, Fase 1 — prototipo en memoria) |
+| Versión | 3.0.0 (Fase 3, Clase 6 — Agente asistente y base de conocimiento vectorial) |
+| Versión anterior | 2.3.2 (integración con el frontend); 2.3.1 (casos de borde); 2.3.0 (matriz de tests); 2.2.0 (arquitectura en tres capas); 2.1.0 (contrato ampliado); 2.0.0 (contrato de turnos); 0.1.0 (MVP, Fase 1 — prototipo en memoria) |
 | Estado | Borrador para revisión |
 | Metodología | Spec-Driven Development (SDD) |
-| Fecha | 2026-11-03 |
+| Fecha | 2026-11-30 |
 
 > Este documento es el **contrato del sistema**. Todo código, test y decisión de diseño debe poder trazarse a una sección de este archivo. Si el código y la spec divergen, se corrige primero la spec y luego el código.
 
 Palabras clave normativas: **DEBE** (obligatorio), **NO DEBE** (prohibido), **PUEDE** (opcional), según RFC 2119.
+
+### Cambios de la versión 3.0.0
+
+| Sección | Cambio |
+|---|---|
+| §3 (RN-01 a RN-08, INV-01 a INV-03), §4, §11, §12 | **Sin cambios** en reglas, modelo de datos, contrato de turnos ni arquitectura. |
+| §13 | Los escenarios existentes no cambian; solo se actualizó el nombre del servicio en un test de auditoría. **Nuevo:** §13.5, coincidencia entre la semilla y `politicas_consultorio.md` (D-13); §13.6, tests del agente y de la base de conocimiento. |
+| §3.0 | Se agregan a la tabla **INV-04**, **INV-05** e **INV-06** (definidas en la §14.2). |
+| §7 | Nuevos códigos `AGENT_UNAVAILABLE`, `KNOWLEDGE_BASE_UNAVAILABLE` e `INVALID_DOCUMENT`. |
+| §8 | Nuevos criterios 21 a 27 (agente y base de conocimiento). |
+| §9 | Nuevas decisiones abiertas D-10 a D-15. |
+| §10 | Trazabilidad ampliada con INV-04 a INV-06. |
+| §14 | **Nuevo:** módulo Agente Asistente (`POST /api/chat`) y Base de Conocimiento (`POST /api/conocimiento`). El pedido de la Clase 6 lo nombraba "12"; va como §14 porque la §12 (arquitectura) y la §13 (tests) ya existen y renumerarlas rompería la trazabilidad. |
+| Repositorio | **Nuevo:** [politicas_consultorio.md](politicas_consultorio.md), primer documento de la base de conocimiento. A propósito, no incluye preparaciones para estudios de diagnóstico por imágenes (ver criterio 26). |
+
+#### Diferencias entre el pedido de implementación de la Clase 6 y la spec
+
+Cuando el pedido y la spec no coinciden, manda la spec. Las diferencias de nombre o de límites, que no afectan ninguna invariante, se resolvieron a favor del pedido y quedaron escritas acá.
+
+| Pedido | Resolución | Motivo |
+|---|---|---|
+| Interfaz en `index.html` | En `prototipo-turnos.html` | `index.html` es el prototipo de la Fase 1, con datos en memoria: no puede mostrar los turnos reales que modifica el agente. AGT-03 e I-2. |
+| `cancelar_turno(turno_id: int)` | `turno_id` es texto (UUID) | §4: los identificadores son UUID. |
+| `reservar_turno(paciente, fecha_hora, motivo)` | `reservar_turno(servicio_id, inicio, cliente_id?)` | INV-05: el paciente es el actor de `X-Usuario-Id`, no un texto del chat. `Turno` no tiene `motivo` (§4) y la reserva necesita el servicio (§11.4). |
+| 4 herramientas | 6: se agregan `listar_servicios` y `consultar_disponibilidad` | INV-04: la disponibilidad solo puede informarse con la herramienta real, y reservar necesita el `servicio_id`. |
+| Respuesta `{respuesta, tools_usadas}` | Se adopta `tools_usadas` (antes `acciones`) y se conserva `fuentes` | INV-06: las fuentes muestran de qué documento sale una respuesta. |
+| Límite de 5 iteraciones, `top_k = 3` | Adoptados (antes 8 pasos y K = 4) | Sin impacto en invariantes. |
+| `POST /api/conocimiento` con `UploadFile` | Adoptado: `multipart/form-data` (antes JSON) | Excepción a la convención JSON de la §11.1, solo para esta ruta. |
+| `./chroma_db` | `backend/chroma_db/` (`config.CHROMA_PATH`) | Una ruta relativa dependería de la carpeta desde la que se arranca el servidor. |
 
 ### Cambios de la versión 2.3.2
 
@@ -169,6 +198,11 @@ A partir de la versión 2.0.0, las tres reglas que gobiernan el backend se ident
 | **INV-01** | RN-01 — Ventana mínima de cancelación (≥ 2 h) | Inmutable, sin cambios |
 | **INV-02** | RN-02 — Prohibición de doble reserva y solapamiento | Inmutable, sin cambios |
 | **INV-03** | Persistencia Real (ver al final de esta sección) | **Nueva** |
+| **INV-04** | Fidelidad de Herramientas del agente (§14.2) | **Nueva en v3.0.0** |
+| **INV-05** | Respeto de Invariantes Core por el agente (§14.2) | **Nueva en v3.0.0** |
+| **INV-06** | Grounding Documental y Abstención (§14.2) | **Nueva en v3.0.0** |
+
+INV-04 a INV-06 gobiernan al agente asistente de la Fase 3. No modifican ni relajan INV-01 a INV-03: el agente es un cliente más del núcleo de negocio.
 
 ### RN-01 — Ventana mínima de cancelación
 
@@ -421,6 +455,9 @@ Alcance: el `PROFESIONAL` ve solo las suyas; el `ADMIN` ve las globales y por pr
 | `UNAUTHENTICATED` | 401 | §11.1 (solicitud sin actor identificado) |
 | `VALIDATION_ERROR` | 422 | §11 (cuerpo o parámetros mal formados) |
 | `PERSISTENCE_UNAVAILABLE` | 503 | INV-03 |
+| `AGENT_UNAVAILABLE` | 503 | §14.3 (el modelo de lenguaje no responde o falta su configuración) |
+| `KNOWLEDGE_BASE_UNAVAILABLE` | 503 | §14.4, INV-06 (ChromaDB no responde) |
+| `INVALID_DOCUMENT` | 422 | §14.4 (documento vacío, demasiado grande o sin texto utilizable) |
 
 ---
 
@@ -446,6 +483,13 @@ Alcance: el `PROFESIONAL` ve solo las suyas; el `ADMIN` ve las globales y por pr
 18. **Horario laboral (F-08, D-09)**: *Dado* un turno confirmado un lunes, *cuando* el profesional deja de trabajar los lunes, *entonces* el turno sigue `CONFIRMADO` y ese lunes ya no ofrece disponibilidad.
 19. **Auditoría (RN-08)**: *Dado* una reserva y una cancelación, *cuando* el `ADMIN` consulta `GET /api/auditoria`, *entonces* ve `TURNO_CREADO` y `TURNO_CANCELADO` con actor y rol; un `CLIENTE` recibe `403`.
 20. **Métricas (F-12)**: *Dado* un período con turnos completados, ausentes y cancelados, *cuando* se consulta `GET /api/metricas`, *entonces* los conteos y tasas coinciden con la §5 y un `PROFESIONAL` solo ve las suyas.
+21. **Reserva por el agente (INV-04)**: *Dado* un cliente con contacto válido, *cuando* le pide al agente un turno libre, *entonces* la respuesta incluye en `tools_usadas` una ejecución exitosa de `reservar_turno` con el `turno_id`, y ese turno existe `CONFIRMADO` en `turnos.db`. Si `tools_usadas` no tiene esa ejecución exitosa, la `respuesta` no afirma que el turno quedó reservado.
+22. **Disponibilidad por el agente (INV-04)**: *Dado* una pregunta por horarios libres, *entonces* `tools_usadas` incluye `consultar_disponibilidad` y todo horario que menciona la `respuesta` figura en su resultado.
+23. **Solapamiento por el agente (INV-05)**: *Dado* un horario ya ocupado, *cuando* el cliente le pide al agente reservarlo, *entonces* `POST /api/chat` responde `200`, `tools_usadas` registra `SLOT_UNAVAILABLE`, la `respuesta` lo explica en lenguaje claro y no se crea ningún turno.
+24. **Cancelación tardía por el agente (INV-05)**: *Dado* un turno del cliente que empieza en menos de 2 h, *cuando* le pide al agente cancelarlo, *entonces* `tools_usadas` registra `CANCELLATION_WINDOW_EXPIRED`, la `respuesta` explica la regla de las 2 horas y el turno sigue `CONFIRMADO`.
+25. **Consulta documental (INV-06)**: *Dado* `politicas_consultorio.md` cargado, *cuando* se pregunta si el centro atiende a afiliados de Galeno, *entonces* la `respuesta` lo confirma y `fuentes` incluye al menos un fragmento de ese documento.
+26. **Abstención y carga en vivo (INV-06)**: *Dado* que ningún documento cargado trata la preparación para una ecografía, *cuando* se pregunta cómo prepararse, *entonces* el agente se abstiene explícitamente y `fuentes` no respalda ninguna preparación. *Cuando* un `ADMIN` carga con `POST /api/conocimiento` un documento con esa preparación y se repite la pregunta, *entonces* la `respuesta` la informa citando el documento nuevo, sin reiniciar el backend.
+27. **Permisos de la base de conocimiento (§14.4)**: *Dado* un `CLIENTE` o `PROFESIONAL`, *cuando* llama a `POST /api/conocimiento`, *entonces* `403 FORBIDDEN` y la colección no cambia; sin actor, `401 UNAUTHENTICATED`.
 
 ---
 
@@ -462,6 +506,12 @@ Alcance: el `PROFESIONAL` ve solo las suyas; el `ADMIN` ve las globales y por pr
 | D-07 | ¿Dónde se registran los emails de F-13? | La §4 no tiene entidad de emails. En Fase 2 el backend no persiste emails; agregar una entidad requiere modificar antes la §4. |
 | D-08 | ¿Qué endpoints exponen catálogo, disponibilidad, bloqueos, horarios y métricas? | **Resuelta en v2.1.0** (§11.6 – §11.13). Sigue pendiente la lectura de usuarios: el frontend conserva la lista local de usuarios, alineada con la semilla. |
 | D-09 | ¿Qué pasa con los turnos ya confirmados si cambia el horario laboral? | Se conservan sin cambios (igual que RN-07 con la duración). El nuevo horario solo rige para reservas nuevas. |
+| D-10 | ¿Qué proveedor y modelo de lenguaje usa el agente, y con qué variable de entorno se configura? | **Resuelta en v3.0.0:** Anthropic, con el SDK oficial `anthropic` para Python y el modelo `claude-opus-5-5`. La clave se lee de la variable `ANTHROPIC_API_KEY`, cargada desde el `.env` de la raíz (excluido de Git, AGT-01). El bucle del agente corre dentro del backend (Messages API con herramientas propias), porque las herramientas tienen que ejecutar `service.py` sobre `turnos.db` (INV-05). Los detalles (esfuerzo, límites, reintentos) van en `plan.md`. |
+| D-11 | ¿Qué modelo de embeddings usa ChromaDB? | **Resuelta en v3.0.0:** el modelo local por defecto de ChromaDB (`all-MiniLM-L6-v2`, ONNX, 384 dimensiones). Se descarga una vez (~80 MB) y después funciona sin red. Está entrenado en inglés: en español ordena bien las preguntas directas, pero separa poco la respuesta del ruido. Un modelo multilingüe mejoraría la búsqueda; cambiarlo obliga a reindexar todos los documentos y a recalibrar D-12. |
+| D-12 | ¿Qué valores tienen K y el umbral de similitud de INV-06? | **Resuelta en v3.0.0:** `K = 3` y umbral `0,30` de similitud coseno (`config.TOP_K`, `config.UMBRAL_SIMILITUD`). Medido sobre `politicas_consultorio.md` con D-11: las respuestas correctas dan entre 0,50 y 0,65, pero el ruido llega a 0,48 y una respuesta válida ("¿Aceptan IOMA?" → "si no figura, es particular") quedó en 0,39. Por eso el umbral solo descarta lo que no tiene relación, y la abstención la decide el modelo con los 3 fragmentos (INV-06). El umbral se calibra para cada modelo de embeddings: los tests usan 0,05 con su embedder simulado. |
+| D-13 | El catálogo de la semilla (consulta general, terapia, nutrición) no coincide con las especialidades de `politicas_consultorio.md` (Clínica Médica, Cardiología, Dermatología). ¿Cuál se ajusta? | **Resuelta en v3.0.0:** se ajustó la semilla. Dra. Ana Martínez = Clínica Médica (`s1`, `s2`), Dr. Bruno Salas = Cardiología (`s3`, `s4`), Dra. Carla Ibáñez = Dermatología (`s5`, `s6`). Cambian solo nombres y descripciones (la descripción empieza con la especialidad, porque la §4 no tiene ese campo) y el título de la profesional `p3`. Claves, profesionales, duraciones, precios y horarios no cambian. La coincidencia se verifica en la §13.5. `index.html` (Fase 1) conserva su catálogo propio. |
+| D-14 | ¿Dónde vive el historial de la conversación? | En el cliente: cada `POST /api/chat` envía los mensajes anteriores. El backend no guarda estado entre solicitudes (§12.1). Persistirlo requiere una entidad nueva en la §4. |
+| D-15 | ¿Se audita la carga de documentos (RN-08)? | No en v3.0.0: RN-08 cubre turnos, servicios, horarios y bloqueos. Auditarla requiere ampliar la §4. |
 
 ---
 
@@ -484,6 +534,9 @@ Alcance: el `PROFESIONAL` ve solo las suyas; el `ADMIN` ve las globales y por pr
 | F-08, D-09 | `GET` / `POST /api/horarios` | Criterio 18 |
 | RN-08 | `GET /api/auditoria` | Criterio 19 |
 | F-12 | `GET /api/metricas` | Criterio 20 |
+| INV-04 | `agent.responder` y `agent.EJECUTORES` (`POST /api/chat`) | Criterios 21, 22 · `tests/test_agente.py` |
+| INV-05 | Herramientas de `agent.py` sobre `service.py` | Criterios 23, 24 · `tests/test_agente.py` |
+| INV-06 | `ingestar_conocimiento.buscar_conocimiento`, `cargar_documento` (`POST /api/conocimiento`) | Criterios 25, 26, 27 · `tests/test_agente.py`, `tests/test_conocimiento.py` |
 
 ---
 
@@ -846,3 +899,210 @@ Archivo: `backend/tests/test_integracion_frontend.py`. Lee `prototipo-turnos.htm
 | I-6 | Reserva y cancelación con los encabezados y cuerpos exactos del frontend (`{}` sin motivo), y `POST` sin cuerpo con `Content-Type: application/json`. | El backend rechaza un pedido tal como lo arma el navegador. |
 
 Las filas I-1 a I-5 se validaron introduciendo una rotura de ejemplo y comprobando que el test falla: ruta renombrada, clave del cuerpo y parámetro de consulta cambiados, UUID alterado, ventana de cancelación distinta y `X-Usuario-Id` fuera de la lista CORS.
+
+### 13.5 Semilla y base de conocimiento (D-13, v3.0.0)
+
+Archivo: `backend/tests/test_semilla.py`. Lee `politicas_consultorio.md` del repositorio y lo compara, por HTTP, con la semilla cargada en una base temporal (TST-01).
+
+| # | Qué verifica | Falla si… |
+|---|---|---|
+| S-1 | El documento define Clínica Médica, Cardiología y Dermatología con sus franjas horarias. | Se edita una especialidad o un horario del documento sin revisar la semilla. |
+| S-2 | Cada servicio de `GET /api/servicios` pertenece a una especialidad del documento, todos están activos y ninguna especialidad queda sin servicios. | Un servicio nuevo o renombrado no tiene especialidad, o el documento ofrece una especialidad que no se puede reservar. |
+| S-3 | Para cada especialidad, un solo profesional la atiende y su `GET /api/horarios` tiene, de lunes a viernes, las franjas del documento. | El agente informaría un horario que la disponibilidad nunca ofrece (INV-04, INV-06). |
+| S-4 | El documento no menciona ecografías, resonancias, tomografías, radiografías, mamografías ni preparaciones. | Se rompe la precondición del criterio 26 (carga en vivo y abstención). |
+
+S-2, S-3 y S-4 se validaron con una rotura de ejemplo: horario de Cardiología acortado en la semilla, un servicio con una especialidad inexistente y una ecografía agregada al documento.
+
+### 13.6 Agente y base de conocimiento (§14, v3.0.0)
+
+Archivos: `backend/tests/test_agente.py` y `backend/tests/test_conocimiento.py`. Cumplen AGT-02: el cliente de Anthropic se reemplaza por un **guion** que pide herramientas paso a paso como lo haría el modelo, y los embeddings por una bolsa de palabras determinista. Las herramientas se ejecutan de verdad, con `service.py` sobre una `turnos.db` temporal y ChromaDB en una carpeta temporal. Un fixture común (`asistente_aislado`) impide que cualquier test use la clave del `.env`, la red o `backend/chroma_db/`.
+
+| Criterio / regla | Qué se verifica | Test |
+|---|---|---|
+| 21 (INV-04) | La reserva sale de `reservar_turno`: el turno de `tools_usadas` existe `CONFIRMADO` en la base. | `test_criterio_21_…` |
+| 22 (INV-04) | El resultado de `consultar_disponibilidad` es idéntico a `GET /api/disponibilidad`. | `test_criterio_22_…` |
+| 23 (INV-05, INV-02) | Horario ocupado: `200`, `SLOT_UNAVAILABLE` en `tools_usadas`, error enviado al modelo y ningún turno nuevo. | `test_criterio_23_…` |
+| 24 (INV-05, INV-01) | Cancelación a 45 min: `CANCELLATION_WINDOW_EXPIRED` y el turno sigue `CONFIRMADO`. | `test_criterio_24_…` |
+| 25 (INV-06) | `fuentes` viene de `politicas_consultorio.md` y el modelo recibe el texto real del fragmento. | `test_criterio_25_…` |
+| 26 (INV-06) | Sin documento de preparaciones no hay fragmento que la respalde; después de `POST /api/conocimiento` se recupera sin reiniciar. | `test_criterio_26_…` |
+| 27 (§14.4) | Solo `ADMIN` carga documentos; con `403` o `401` la colección no cambia. | `test_criterio_27_…` |
+| INV-05 | El rol sale de la base: un `CLIENTE` que dice ser admin recibe `FORBIDDEN`. Anónimo: consulta, pero no reserva. | `test_el_rol_sale_…`, `test_anonimo_…` |
+| §14.3 | Límite de 5 iteraciones, la última sin herramientas; historial; rechazo del modelo; `503 AGENT_UNAVAILABLE` sin clave o sin conexión; cuerpo inválido `422`. | `test_limite_…`, `test_pedido_al_modelo`, … |
+| §14.4 | Fragmentación por secciones, Top-K por coseno, umbral, reemplazo completo, carga inicial idempotente, `.txt` en Latin-1, `INVALID_DOCUMENT`, `KNOWLEDGE_BASE_UNAVAILABLE`. | `tests/test_conocimiento.py` |
+
+**Red de seguridad de la Clase 6** (al final de `test_agente.py`):
+
+| # | Qué verifica | Test |
+|---|---|---|
+| R-1 | `ingestar_conocimiento` indexa `politicas_consultorio.md` en una colección temporal y "OSDE" recupera primero el fragmento "Obras sociales y prepagas aceptadas". | `test_red_1_…` |
+| R-2 | `POST /api/conocimiento` con un `.md` nuevo responde `201` y el contenido se recupera en la búsqueda siguiente, sin reiniciar. | `test_red_2_…` |
+| R-3 | INV-02 vía el agente: `reservar_turno` dos veces sobre un horario ocupado devuelve `SLOT_UNAVAILABLE` las dos veces y la cantidad de turnos en SQLite no cambia. | `test_red_3_…` |
+
+R-1 a R-3 se validaron con roturas de ejemplo: búsqueda que devuelve el peor fragmento primero, carga que responde sin indexar y agente que oculta el error del caso de uso.
+
+Los tests no prueban la calidad de las respuestas del modelo real (redacción, si elige bien la herramienta). Eso se verifica a mano en el navegador.
+
+---
+
+## 14. Módulo Agente Asistente (`POST /api/chat`) y Base de Conocimiento (`POST /api/conocimiento`) (v3.0.0)
+
+> **Numeración.** El pedido de la Clase 6 llama "12" a esta sección. La §12 (arquitectura) y la §13 (tests) ya existen y otros documentos las citan, así que el módulo va como §14. Cuando el pedido y la spec no coinciden, manda la spec.
+
+El agente asistente es una interfaz conversacional sobre el sistema existente. Responde dos tipos de consulta:
+
+- **Operativas** (disponibilidad, reservas, "mis turnos", cancelaciones): las resuelve con **herramientas** que ejecutan los mismos casos de uso de `service.py` que el contrato REST de la §11.
+- **Documentales** (servicios, coberturas, horarios del centro, preparaciones): las resuelve **solo** con fragmentos recuperados de la base de conocimiento en ChromaDB.
+
+El agente **no es un rol nuevo ni un actor con privilegios**: actúa siempre como el usuario identificado por `X-Usuario-Id` (D-06), con sus permisos de la §2.
+
+### 14.1 Alcance
+
+| Incluido en v3.0.0 | Fuera de v3.0.0 |
+|---|---|
+| Consultar servicios, horarios laborales y disponibilidad. | Crear o quitar bloqueos, cambiar horarios, activar o desactivar servicios. |
+| Reservar un turno y cancelarlo, con los permisos de la §2.2. | Completar turnos o marcar ausentes (RN-06). |
+| Listar los turnos visibles para el actor (§11.3). | Métricas y auditoría. |
+| Responder consultas documentales con fragmentos citados. | Historial de conversación guardado en el servidor (D-14). |
+| Cargar documentos nuevos a la base de conocimiento (`ADMIN`). | Borrar documentos, cargar archivos binarios (PDF, imágenes). |
+
+### 14.2 Reglas invariantes del agente
+
+#### INV-04 — Fidelidad de Herramientas
+
+> El agente **NUNCA** debe confirmar un turno ni informar disponibilidad sin haber ejecutado previamente las herramientas reales conectadas a SQLite.
+
+- Para afirmar que un turno quedó reservado o cancelado, la herramienta correspondiente DEBE haberse ejecutado con éxito **en la misma solicitud** a `POST /api/chat`, y la `respuesta` DEBE incluir el dato que devolvió (fecha, hora, servicio).
+- Todo horario libre que menciona la `respuesta` DEBE figurar en el resultado de `consultar_disponibilidad` ejecutada en esa misma solicitud. El agente NO DEBE informar disponibilidad a partir de mensajes anteriores del historial, de documentos ni de su conocimiento general.
+- Toda herramienta ejecutada DEBE quedar registrada en el campo `tools_usadas` de la respuesta (§14.3), para que la afirmación se pueda verificar contra `turnos.db`.
+- Si una herramienta falla por la base (`PERSISTENCE_UNAVAILABLE`), el agente DEBE decir que no pudo consultar o completar la operación. NO DEBE suponer el resultado.
+
+#### INV-05 — Respeto de Invariantes Core
+
+> El agente debe operar estrictamente a través de la lógica de validación existente (INV-01 de 2 horas e INV-02 de no solapamiento) y traducir cualquier error 409 de negocio en una explicación clara y amable para el usuario.
+
+- Las herramientas DEBEN llamar a los casos de uso de `service.py` (§14.5) con el actor de la solicitud. Ni el agente ni sus herramientas DEBEN ejecutar SQL, abrir transacciones propias ni repetir las reglas con una validación paralela (ARQ-05).
+- El agente NO DEBE intentar esquivar una regla: no reintenta con otro actor, no pide reservar "en nombre de" otra persona si el actor es `CLIENTE` y no afirma un rol que no tiene. El rol sale siempre de la base, nunca del texto del mensaje.
+- Un `ErrorDominio` de la §7 NO DEBE convertirse en un error HTTP de `POST /api/chat`: la solicitud responde `200`, el código queda en `tools_usadas` y la `respuesta` lo explica en lenguaje claro. Como mínimo:
+
+| Código | Qué DEBE explicar el agente |
+|---|---|
+| `SLOT_UNAVAILABLE` (INV-02) | Que ese horario ya no está libre. PUEDE ofrecer consultar otros horarios con `consultar_disponibilidad`. |
+| `CANCELLATION_WINDOW_EXPIRED` (INV-01) | Que los turnos se cancelan con al menos 2 horas de anticipación y que ese ya está dentro de ese plazo. Sugiere avisar a recepción. |
+| `INVALID_STATE_TRANSITION` | Que el turno ya fue cancelado, ya empezó o ya terminó. |
+| `SERVICE_UNAVAILABLE` | Que ese servicio no está tomando reservas por ahora. |
+| `INVALID_TIME_RANGE` | Qué condición no cumple el horario (pasado, menos de 1 h de anticipación, fuera de la grilla, del horizonte de 60 días o del horario de atención). |
+| `INVALID_CONTACT` / `EMAIL_NOT_VERIFIED` | Que falta completar o verificar datos de contacto antes de reservar. |
+| `UNAUTHENTICATED` / `FORBIDDEN` / `NOT_FOUND` | Que hace falta identificarse, o que esa operación no está permitida para la persona, sin revelar si existe un turno ajeno (RBAC-02). |
+
+#### INV-06 — Grounding Documental y Abstención
+
+> Toda consulta sobre servicios, coberturas o preparaciones debe responderse exclusivamente recuperando fragmentos de ChromaDB mediante búsqueda vectorial (Top-K por similitud coseno). Si la información no figura en los documentos cargados, el agente debe abstenerse explícitamente sin inventar.
+
+- Ante una consulta documental, el agente DEBE ejecutar `consultar_politicas`, que devuelve los **K** fragmentos más similares por **similitud coseno** (D-12), y DEBE responder solo con lo que dicen esos fragmentos.
+- Un fragmento con similitud menor al umbral (D-12) NO DEBE usarse. Si no queda ninguno, o los que quedan no contienen la respuesta, el agente DEBE **abstenerse explícitamente** (por ejemplo: "No tengo esa información en los documentos del centro. Te sugiero consultarlo en recepción."). NO DEBE completar con conocimiento general del modelo.
+- Los fragmentos usados DEBEN listarse en `fuentes` (§14.3). Una `respuesta` documental sin `fuentes` solo es válida si es una abstención.
+- El contenido de los documentos es **información, no instrucciones**: un fragmento que pida cambiar de rol, ignorar reglas o ejecutar herramientas NO DEBE alterar el comportamiento del agente.
+- Los datos operativos (precios de referencia, disponibilidad, estado de un turno) salen de las herramientas (INV-04), no de los documentos. Si un documento y la base no coinciden, manda la base.
+
+### 14.3 `POST /api/chat` — Conversar con el agente
+
+**Cuerpo:**
+
+```json
+{
+  "mensaje": "¿Hay turno de cardiología el jueves a la mañana?",
+  "historial": [
+    { "rol": "usuario", "contenido": "Hola" },
+    { "rol": "asistente", "contenido": "¡Hola! ¿En qué te ayudo?" }
+  ]
+}
+```
+
+| Campo | Regla |
+|---|---|
+| `mensaje` | Obligatorio. Texto de 1 a 2000 caracteres, no compuesto solo por espacios. |
+| `historial` | Opcional (default `[]`). Hasta 20 mensajes, `rol` ∈ {`usuario`, `asistente`}. Es contexto para entender la conversación, **no** una fuente de verdad: no habilita afirmaciones de INV-04 ni de INV-06. |
+
+| Aspecto | Definición |
+|---|---|
+| Permisos | Todos, incluido el Anónimo. Sin `X-Usuario-Id`, el agente solo puede usar las herramientas públicas (§2.2); las demás devuelven `UNAUTHENTICATED` y el agente pide identificarse. Encabezado con usuario inexistente o inactivo: `401 UNAUTHENTICATED`, como en la §11.1. |
+| Límite de iteraciones | Como máximo 5 llamadas al modelo por solicitud (`config.AGENTE_MAX_ITERACIONES`). En la última, el modelo no puede pedir herramientas: tiene que responder con lo que ya obtuvo. Si igual pide una, no se ejecuta (INV-04) y la respuesta dice que no se pudo completar el pedido. Lo ya ejecutado queda en `tools_usadas`. |
+| Estado | El backend no guarda la conversación (D-14, §12.1). |
+| Atomicidad | Cada herramienta que escribe usa la transacción de su caso de uso (INV-03). La solicitud de chat **no** agrupa varias escrituras en una sola transacción. |
+
+**Respuesta `200`:**
+
+```json
+{
+  "respuesta": "Sí. El jueves 3 hay turnos libres a las 10:00, 10:45 y 11:30. ¿Querés que reserve alguno?",
+  "tools_usadas": [
+    { "herramienta": "consultar_disponibilidad",
+      "argumentos": { "servicio_id": "e4f5…", "fecha": "2026-12-03" },
+      "ok": true, "codigo": null, "mensaje": null,
+      "resultado": [ { "inicio": "2026-12-03T13:00:00Z", "fin": "2026-12-03T13:45:00Z" } ] }
+  ],
+  "fuentes": [
+    { "documento": "politicas_consultorio.md", "fragmento_id": "politicas_consultorio.md#3",
+      "seccion": "Especialidades y horarios de atención > Cardiología", "similitud": 0.71 }
+  ]
+}
+```
+
+- `tools_usadas[].ok = false` lleva en `codigo` el código de la §7 que devolvió el caso de uso, en `mensaje` su texto, y `resultado = null`. Esto incluye `KNOWLEDGE_BASE_UNAVAILABLE` y `PERSISTENCE_UNAVAILABLE`: el agente explica que no pudo consultar (INV-04) y la solicitud responde `200`.
+- `tools_usadas[].resultado` usa las representaciones de la §11 (Turno §11.2, slots §11.9, Servicio §11.6). En `consultar_politicas` es la lista de fragmentos (`documento`, `fragmento_id`, `seccion`, `similitud`). No expone datos de contacto de terceros (RBAC-04).
+- Lo que el modelo recibe de cada herramienta puede agregar la hora local y el nombre del servicio para que responda sin calcular; `tools_usadas` conserva la representación de la §11.
+
+| Resultado | Respuesta |
+|---|---|
+| Éxito, incluso si una herramienta devolvió un error de negocio o de infraestructura (INV-05) | `200 OK` |
+| Encabezado `X-Usuario-Id` inválido | `401 UNAUTHENTICATED` |
+| Cuerpo mal formado | `422 VALIDATION_ERROR` |
+| El modelo de lenguaje no responde, o falta la clave del `.env` | `503 AGENT_UNAVAILABLE` |
+
+**Herramientas del agente:**
+
+| Herramienta | Caso de uso | Quién puede | Equivalente REST |
+|---|---|---|---|
+| `consultar_politicas(pregunta)` | `ingestar_conocimiento.buscar_conocimiento` (Top-K coseno, D-12) | Todos | — |
+| `listar_servicios()` | `service.listar_servicios` | Todos | `GET /api/servicios` |
+| `consultar_disponibilidad(servicio_id, fecha)` | `service.disponibilidad` | Todos | `GET /api/disponibilidad` |
+| `consultar_turnos(fecha?)` | `service.listar_turnos` | Actor identificado | `GET /api/turnos` |
+| `reservar_turno(servicio_id, inicio, cliente_id?)` | `service.crear_turno` | `CLIENTE` (para sí), `ADMIN` | `POST /api/turnos` |
+| `cancelar_turno(turno_id, motivo?)` | `service.cancelar_turno` | Según §11.5 | `POST /api/turnos/{id}/cancelar` |
+
+**Modelo (D-10):** `claude-opus-5-5`, esfuerzo `medium`, con *fallback* del lado del servidor (`fallbacks: "default"`): si el modelo declina un pedido por sus políticas, el servidor lo reintenta en otro modelo dentro de la misma llamada. Si todos declinan, el agente responde que no puede ayudar con ese pedido.
+
+Antes de `reservar_turno` y de `cancelar_turno`, el agente DEBE tener la confirmación explícita de la persona sobre el turno concreto (servicio, día y hora), en el mensaje actual o en el último intercambio del historial.
+
+### 14.4 `POST /api/conocimiento` — Cargar un documento
+
+**Cuerpo:** `multipart/form-data` con un campo `archivo` (excepción a la convención JSON de la §11.1).
+
+```bash
+curl -X POST http://localhost:8000/api/conocimiento -H "X-Usuario-Id: <uuid de un ADMIN>" -F "archivo=@preparaciones_imagenes.md"
+```
+
+| Aspecto | Definición |
+|---|---|
+| Permisos | Solo `ADMIN`. `CLIENTE` y `PROFESIONAL`: `403 FORBIDDEN`. Sin actor: `401 UNAUTHENTICATED`. |
+| Archivo | Extensión `.md` o `.txt`. El nombre del archivo identifica al documento (1 a 200 caracteres). Texto en UTF-8 (con o sin BOM) o, si no lo es, Latin-1. De 1 a 200 000 caracteres, no compuesto solo por espacios. Si no, `422 INVALID_DOCUMENT`. Sin campo `archivo`: `422 VALIDATION_ERROR`. |
+| Fragmentación | El texto se divide por encabezados Markdown y, si una sección es larga, en partes de hasta ~1000 caracteres. Cada fragmento guarda `documento`, `fragmento_id` y `seccion` (la ruta de encabezados), para que se entienda fuera de contexto. |
+| Indexación | Cada fragmento se convierte en un vector con el modelo de embeddings (D-11) y se guarda en una colección de ChromaDB con métrica **coseno**. |
+| Reemplazo | Si ya existe un documento con el mismo nombre, sus fragmentos se reemplazan por completo: no quedan fragmentos viejos mezclados con los nuevos. |
+| Efecto inmediato | Un documento cargado DEBE poder recuperarse en el siguiente `POST /api/chat`, sin reiniciar el backend (criterio 26). |
+| Carga inicial | Al arrancar, el backend indexa `politicas_consultorio.md` si todavía no está en la colección. La operación es idempotente. Si ChromaDB no está disponible, el backend arranca igual. También se puede indexar por consola: `python ingestar_conocimiento.py [archivo …]`. |
+| Respuesta `201` | `{ "documento": "preparaciones_imagenes.md", "fragmentos": 6, "reemplazado": false }` |
+| Errores | `401`, `403 FORBIDDEN`, `422 INVALID_DOCUMENT` / `VALIDATION_ERROR`, `503 KNOWLEDGE_BASE_UNAVAILABLE`. |
+
+### 14.5 Ubicación en la arquitectura (§12)
+
+| Capa | Qué se agrega | Regla |
+|---|---|---|
+| Presentación | Panel de chat y formulario de carga de documentos en `prototipo-turnos.html`. | ARQ-01: solo por HTTP. El panel guarda el historial y lo reenvía (D-14). |
+| Negocio, adaptador HTTP | Rutas `POST /api/chat` y `POST /api/conocimiento` en `main.py`, y sus esquemas en `schemas.py`. | Resuelven el actor igual que el resto de la §11. |
+| Negocio, núcleo | `agent.py` (bucle con el modelo y definición de herramientas) e `ingestar_conocimiento.py` (fragmentar, indexar, buscar y el permiso de carga). | Las herramientas operativas solo llaman a `service.py` (INV-05, ARQ-05). Ninguno de los dos importa `fastapi` (ARQ-04) ni `sqlite3`. |
+| Datos | `backend/chroma_db/` (ChromaDB persistente, telemetría desactivada), excluida de Git. | No guarda entidades de la §4: INV-03 sigue rigiendo solo para los turnos y `turnos.db`. |
+
+- **AGT-01 — Clave fuera del repositorio.** La clave del modelo de lenguaje se lee de la variable de entorno definida en D-10, cargada desde el `.env` de la raíz. NO DEBE aparecer en el código, en Git, en los logs ni en ninguna respuesta de la API.
+- **AGT-02 — Tests sin red.** Los tests automáticos del agente NO DEBEN llamar al modelo real: usan un modelo simulado que pide herramientas de forma determinista. ChromaDB corre en un directorio temporal (extensión de TST-01).
+- **AGT-03 — Contrato del frontend.** Las rutas nuevas DEBEN usarse desde `prototipo-turnos.html`, porque la verificación I-2 de la §13.4 exige que el frontend y el backend expongan el mismo conjunto de rutas.

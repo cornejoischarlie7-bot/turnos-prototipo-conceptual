@@ -40,6 +40,9 @@ dist/
 *.db-shm
 *.sqlite3
 
+# --- Base de conocimiento vectorial (ChromaDB, se regenera con ingestar_conocimiento.py) ---
+chroma_db/
+
 # --- Secretos y configuración local ---
 .env
 .env.*

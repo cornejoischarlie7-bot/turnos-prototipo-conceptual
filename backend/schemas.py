@@ -6,7 +6,7 @@ Las salidas exponen exactamente los atributos de §4.1 (§11.2, §11.14).
 """
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
@@ -166,6 +166,58 @@ class Metricas(Estricto):
     top_servicios: list[PorServicio]
 
 
+# ---------------------------------------------------------------- agente y base de conocimiento (§14)
+def _no_en_blanco(v: str) -> str:
+    if not v.strip():
+        raise ValueError("El texto no puede estar vacío ni tener solo espacios.")
+    return v
+
+
+class MensajeHistorial(Estricto):
+    """Un turno previo de la conversación. Es contexto, no fuente de verdad (§14.3, D-14)."""
+    rol: Literal["usuario", "asistente"]
+    contenido: str = Field(max_length=20_000)
+
+
+class ChatIn(Estricto):
+    """Cuerpo de `POST /api/chat` (§14.3)."""
+    mensaje: Annotated[str, AfterValidator(_no_en_blanco)] = Field(
+        min_length=1, max_length=2000, examples=["¿Hay turno de cardiología el jueves a la mañana?"])
+    historial: list[MensajeHistorial] = Field(default_factory=list, max_length=20,
+                                              description="Mensajes anteriores; los guarda el navegador.")
+
+
+class ToolUsada(Estricto):
+    """Una herramienta que ejecutó el agente en esta solicitud (INV-04). `codigo` es de la §7 si falló."""
+    herramienta: str
+    argumentos: dict[str, Any]
+    ok: bool
+    codigo: str | None
+    mensaje: str | None
+    resultado: Any = Field(default=None, description="Representaciones de la §11 (Turno, slots, Servicio) o fragmentos.")
+
+
+class Fuente(Estricto):
+    """Fragmento de la base de conocimiento que el agente recuperó (INV-06)."""
+    documento: str
+    fragmento_id: str
+    seccion: str
+    similitud: float
+
+
+class ChatOut(Estricto):
+    respuesta: str
+    tools_usadas: list[ToolUsada]
+    fuentes: list[Fuente]
+
+
+class ConocimientoOut(Estricto):
+    """Respuesta de `POST /api/conocimiento` (§14.4)."""
+    documento: str
+    fragmentos: int
+    reemplazado: bool
+
+
 class ErrorCuerpo(Estricto):
     codigo: str = Field(examples=["SLOT_UNAVAILABLE"])
     mensaje: str = Field(examples=["Ese horario ya fue reservado."])
@@ -184,8 +236,9 @@ DESCRIPCION_ERRORES = {
     409: "Conflicto con una regla de negocio (SLOT_UNAVAILABLE, CANCELLATION_WINDOW_EXPIRED, "
          "INVALID_STATE_TRANSITION, SERVICE_UNAVAILABLE).",
     422: "VALIDATION_ERROR (cuerpo o parámetros mal formados) o una regla de datos "
-         "(INVALID_TIME_RANGE, INVALID_CONTACT, REASON_REQUIRED).",
-    503: "PERSISTENCE_UNAVAILABLE: no se pudo acceder a la base; no quedó ninguna escritura parcial.",
+         "(INVALID_TIME_RANGE, INVALID_CONTACT, REASON_REQUIRED, INVALID_DOCUMENT).",
+    503: "PERSISTENCE_UNAVAILABLE: no se pudo acceder a la base; no quedó ninguna escritura parcial. "
+         "En el asistente: AGENT_UNAVAILABLE o KNOWLEDGE_BASE_UNAVAILABLE.",
 }
 
 

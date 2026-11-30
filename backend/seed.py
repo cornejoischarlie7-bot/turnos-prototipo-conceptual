@@ -1,4 +1,4 @@
-"""Semilla de turnos.db con los mismos datos de ejemplo que el mock de index.html (plan.md §3.2, spec D-08).
+"""Semilla de turnos.db (plan.md §3.2, spec D-08 y D-13).
 
 Uso:
     python seed.py           # crea y siembra la base si está vacía
@@ -53,22 +53,26 @@ USUARIOS = [
     ("admin", "ADMIN", "Admin General", "admin@turnospro.test", "+5491100000000", True),
     ("p1", "PROFESIONAL", "Dra. Ana Martínez", "ana@turnospro.test", "+5491100000001", True),
     ("p2", "PROFESIONAL", "Dr. Bruno Salas", "bruno@turnospro.test", "+5491100000002", True),
-    ("p3", "PROFESIONAL", "Lic. Carla Ibáñez", "carla@turnospro.test", "+5491100000003", True),
+    ("p3", "PROFESIONAL", "Dra. Carla Ibáñez", "carla@turnospro.test", "+5491100000003", True),
     ("c1", "CLIENTE", "Lucía Fernández", "lucia@mail.test", "+5491155550101", True),
     ("c2", "CLIENTE", "Martín Gómez", "martin@mail.test", "+5491155550102", False),
     ("c3", "CLIENTE", "Sofía Ruiz", "sofia@mail.test", "+5491155550103", True),
 ]
 
+# spec D-13: las especialidades y horarios coinciden con politicas_consultorio.md.
+# La descripción empieza con la especialidad (§4 no tiene un campo para ella).
+# Claves, profesional y duración de cada servicio no cambian respecto de v2.x: los tests dependen de ellos.
 SERVICIOS = [
-    ("s1", "p1", "Consulta general", "Evaluación clínica y orientación.", 30, 18000),
-    ("s2", "p1", "Control anual", "Chequeo completo con estudios básicos.", 60, 32000),
-    ("s3", "p2", "Sesión de terapia", "Sesión individual.", 45, 25000),
-    ("s4", "p2", "Evaluación inicial", "Primera entrevista y plan de trabajo.", 60, 30000),
-    ("s5", "p3", "Asesoría nutricional", "Seguimiento y ajustes.", 30, 15000),
-    ("s6", "p3", "Plan alimentario", "Diseño de plan personalizado.", 45, 22000),
+    ("s1", "p1", "Consulta de clínica médica", "Clínica Médica. Evaluación clínica general y orientación.", 30, 18000),
+    ("s2", "p1", "Control de salud anual", "Clínica Médica. Chequeo completo de adultos con revisión de estudios.", 60, 32000),
+    ("s3", "p2", "Consulta cardiológica", "Cardiología. Consulta y control de presión arterial.", 45, 25000),
+    ("s4", "p2", "Evaluación cardiovascular", "Cardiología. Riesgo cardiovascular y apto físico para actividad deportiva.", 60, 30000),
+    ("s5", "p3", "Consulta dermatológica", "Dermatología. Acné, dermatitis, caída del cabello y afecciones de uñas.", 30, 15000),
+    ("s6", "p3", "Control de lunares", "Dermatología. Revisión de lunares y lesiones de la piel.", 45, 22000),
 ]
 
 # dia_semana: 0 = domingo … 6 = sábado. Lunes a viernes.
+# p1 = Clínica Médica, p2 = Cardiología, p3 = Dermatología (politicas_consultorio.md).
 HORARIOS = {
     "p1": [("09:00", "13:00"), ("14:00", "18:00")],
     "p2": [("10:00", "14:00"), ("15:00", "19:00")],

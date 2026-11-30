@@ -100,8 +100,13 @@ def main() -> int:
     procesos = [api, web]
 
     try:
+        # El backend abre el puerto recién después de preparar la base de conocimiento (spec §14.4): la primera vez
+        # crea backend/chroma_db, carga el modelo de embeddings e indexa politicas_consultorio.md, y puede tardar
+        # bastante más que los 20 s de antes.
+        print("Arrancando… (la primera vez el backend prepara la base de conocimiento y puede tardar hasta un minuto)",
+              flush=True)
         # Se sondea 127.0.0.1 y no "localhost": en Windows, localhost prueba ::1 primero y cada intento tarda ~2 s.
-        if not (esperar_listo(URL_DOCS.replace("localhost", "127.0.0.1"), procesos)
+        if not (esperar_listo(URL_DOCS.replace("localhost", "127.0.0.1"), procesos, segundos=120)
                 and esperar_listo(URL_APP.replace("localhost", "127.0.0.1"), procesos)):
             print("\nNo se pudo levantar alguno de los servidores; revisá los mensajes de arriba.", file=sys.stderr)
             return 1

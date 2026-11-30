@@ -202,7 +202,7 @@ def test_cancelacion_audita_en_la_misma_transaccion(api, db_path):
     with sqlite3.connect(db_path) as c:
         filas = c.execute("SELECT accion, rol, detalle FROM auditoria_evento WHERE entidad_id = ? ORDER BY rowid",
                           (t["id"],)).fetchall()
-    assert filas == [("TURNO_CREADO", "CLIENTE", f"Asesoría nutricional · {vie(10)}"),
+    assert filas == [("TURNO_CREADO", "CLIENTE", f"Consulta dermatológica · {vie(10)}"),
                      ("TURNO_CANCELADO", "ADMIN", "Motivo: Imprevisto")]
 
 

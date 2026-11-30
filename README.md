@@ -245,7 +245,7 @@ cd backend
 .venv/Scripts/python -m pytest
 ```
 
-Cubren los criterios 1 a 20 de [spec.md §8](spec.md), el contrato de la §11, los triggers de la base, la concurrencia (con hilos y con procesos) y CORS.
+Cubren los criterios 1 a 27 de [spec.md §8](spec.md), el contrato de la §11 y la §14, los triggers de la base, la concurrencia (con hilos y con procesos) y CORS. Los tests del asistente no usan la red ni la clave del `.env`: simulan el modelo (spec AGT-02).
 
 **Volver a los datos de ejemplo:** con el backend detenido, `cd backend` y `.venv/Scripts/python seed.py --reset`. Borra `turnos.db` y la vuelve a sembrar con fechas relativas a hoy.
 
@@ -265,6 +265,33 @@ Cubren los criterios 1 a 20 de [spec.md §8](spec.md), el contrato de la §11, l
 4. **Aislamiento:** con Modo auditoría, pegá en la vista Cliente el id de un turno ajeno (lo ves en el detalle de la vista Administrador). El servidor responde `404`.
 5. **Disponibilidad real:** como Sofía, mirá los horarios del lunes de la Dra. Martínez: no aparecen los que ya reservó Lucía.
 6. **Bloqueo con conflicto:** en Administrador → Bloqueos, bloqueá un rango con un turno confirmado. El servidor lista el conflicto; con un motivo, cancela el turno y crea el bloqueo en una sola operación. Mirá la pestaña Auditoría.
+
+## Fase 3 — Asistente IA y base de conocimiento
+
+Un agente con herramientas conectadas al sistema real de turnos y a una base de conocimiento vectorial (ChromaDB). Contrato: [spec.md §14](spec.md), con las reglas INV-04 (no inventa reservas ni disponibilidad), INV-05 (respeta las reglas del negocio y explica los errores) e INV-06 (responde sobre el centro solo con los documentos, o se abstiene).
+
+**Configuración.** Las dependencias nuevas ya están en `requirements.txt` (volvé a correr el `pip install` del paso anterior). En la raíz del proyecto creá un archivo `.env` con tu clave de Anthropic. Git lo ignora:
+
+```
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+**Base de conocimiento.** Al arrancar, el backend indexa [politicas_consultorio.md](politicas_consultorio.md) en `backend/chroma_db/`. La primera vez descarga el modelo de embeddings (~80 MB). También se puede hacer por consola:
+
+```bash
+cd backend
+.venv/Scripts/python ingestar_conocimiento.py                      # indexa politicas_consultorio.md
+.venv/Scripts/python ingestar_conocimiento.py otro.md               # indexa (o reemplaza) otro documento
+.venv/Scripts/python ingestar_conocimiento.py --buscar "¿Atienden Galeno?"
+```
+
+**Uso.** Debajo de la vista principal de `prototipo-turnos.html` está el panel **Asistente IA de Turnos**. El asistente actúa como el usuario elegido arriba, con sus permisos. Cada respuesta muestra las herramientas que usó (con sus argumentos y resultados) y los fragmentos de documentos que consultó. Si reserva o cancela, la agenda se recarga sola.
+
+**Prueba en vivo de la carga de documentos (criterio 26):**
+
+1. Preguntá "¿Cómo me preparo para una ecografía abdominal?". El asistente tiene que decir que no tiene esa información.
+2. Como **Admin General**, abrí "📚 Cargar Conocimiento" y subí un `.md` con la preparación (por ejemplo, "## Ecografía abdominal — Ayuno de 8 horas").
+3. Repetí la pregunta. Ahora responde citando el documento nuevo, sin reiniciar el servidor.
 
 ## Límites conocidos
 

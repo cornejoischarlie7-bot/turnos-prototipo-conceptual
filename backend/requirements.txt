@@ -7,6 +7,12 @@ fastapi==0.163.1
 uvicorn==0.54.0
 pydantic==2.14.3
 
+# --- Fase 3: agente y base de conocimiento (spec §14) ---
+anthropic==2.14.0         # SDK oficial; modelo y clave en config.py / .env (D-10, AGT-01)
+chromadb==1.5.9           # base vectorial persistente en backend/chroma_db/ (INV-06)
+python-dotenv==1.2.4      # lee ANTHROPIC_API_KEY del .env de la raíz
+python-multipart==0.0.34  # UploadFile en POST /api/conocimiento
+
 # --- Pruebas automatizadas ---
 pytest==9.2.0
 httpx2==2.16.2       # cliente HTTP de fastapi.testclient.TestClient (reemplaza a httpx, deprecado)

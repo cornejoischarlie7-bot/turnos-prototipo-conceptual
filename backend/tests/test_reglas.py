@@ -13,7 +13,7 @@ UTC = timezone.utc
 
 
 def vie(h, m=0):
-    """Viernes 2026-11-06 a las h:m (UTC-3) en ISO UTC. La Lic. Ibáñez (p3) tiene ese día libre de 9 a 13."""
+    """Viernes 2026-11-06 a las h:m (UTC-3) en ISO UTC. La Dra. Ibáñez (p3, Dermatología) tiene ese día libre de 9 a 13."""
     return a_iso(datetime(2026, 11, 6, h + 3, m, tzinfo=UTC))
 
 

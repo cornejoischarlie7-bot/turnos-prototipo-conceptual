@@ -1,13 +1,20 @@
+import hashlib
+import math
+import re
+import unicodedata
 from datetime import datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
 
+import agent
 import config
 import db
+import ingestar_conocimiento
 import main
 import reloj
 import seed
+from domain import ErrorDominio
 
 # Miércoles 2026-11-04 10:00 en la zona de operación (UTC-3).
 # D0 de la semilla = jueves 05; D0+1 = viernes 06.
@@ -29,6 +36,38 @@ def reloj_fijo(monkeypatch):
     r = Reloj(AHORA)
     monkeypatch.setattr(reloj, "ahora", r)
     return r
+
+
+def embeber_falso(textos: list[str]) -> list[list[float]]:
+    """Embeddings deterministas sin red (AGT-02): bolsa de palabras sin tildes, recortadas a 6 letras."""
+    vectores = []
+    for t in textos:
+        v = [0.0] * 256
+        plano = unicodedata.normalize("NFKD", t.lower()).encode("ascii", "ignore").decode()
+        for palabra in re.findall(r"[a-z0-9]{3,}", plano):
+            v[int(hashlib.md5(palabra[:6].encode()).hexdigest(), 16) % 256] += 1.0
+        norma = math.sqrt(sum(x * x for x in v)) or 1.0
+        vectores.append([x / norma for x in v] if any(v) else [1.0] + [0.0] * 255)
+    return vectores
+
+
+def _sin_modelo_real():
+    raise ErrorDominio("AGENT_UNAVAILABLE", "Los tests no llaman al modelo real (AGT-02).")
+
+
+@pytest.fixture(autouse=True)
+def asistente_aislado(tmp_path, monkeypatch):
+    """§14.5, AGT-02: ChromaDB en una carpeta temporal, embeddings falsos y sin acceso a la API de Anthropic.
+
+    Ningún test lee ni escribe backend/chroma_db ni usa la clave del .env.
+    """
+    monkeypatch.setattr(config, "CHROMA_PATH", tmp_path / "chroma_db")
+    monkeypatch.setattr(config, "INDEXAR_AL_ARRANCAR", False)
+    monkeypatch.setattr(ingestar_conocimiento, "_embeber", embeber_falso)
+    # El umbral se calibra para cada modelo de embeddings (D-12). Con la bolsa de palabras de los tests,
+    # un fragmento relacionado da ~0,1 de similitud y uno sin palabras en común, 0.
+    monkeypatch.setattr(config, "UMBRAL_SIMILITUD", 0.05)
+    monkeypatch.setattr(agent, "_cliente", _sin_modelo_real)
 
 
 @pytest.fixture

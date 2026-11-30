@@ -328,6 +328,33 @@ Estado de los hitos de la Clase 5: entorno virtual ✅ (B13.1 a B13.3), suite de
 - [x] B16.4 39 casos en 1,1 s; suite completa en verde: 197 pruebas, sin advertencias de deprecación.
 - [ ] B16.5 Prueba en un navegador real (renderizado de React, flujos de la UI): queda manual; los tests cubren el contrato entre capas, no la interfaz.
 
+# Fase 3 del curso — Clase 6: Agentes autónomos y memoria vectorial ([spec.md](spec.md) v3.0.0 §14)
+
+Pedido en dos partes: primero la documentación (base de conocimiento y §14 con INV-04 a INV-06), después el código. Las diferencias entre el pedido y la spec están en el historial de cambios de la v3.0.0 (manda la spec).
+
+## Fase B17 — Documentación y semilla
+
+- [x] B17.1 `politicas_consultorio.md`: especialidades y horarios, coberturas (OSDE, Swiss Medical, Galeno), atención particular, reservas y cancelación (INV-01). Sin preparaciones de estudios por imágenes, para probar la carga en vivo (criterio 26).
+- [x] B17.2 spec.md v3.0.0: §14 con INV-04, INV-05 e INV-06; códigos nuevos en la §7; criterios 21 a 27; decisiones D-10 a D-15. _(Hecho con variación: el pedido la numeraba "12"; va como §14 porque la §12 y la §13 ya existían.)_
+- [x] B17.3 D-10: Anthropic, `claude-opus-5-5`, clave en `ANTHROPIC_API_KEY` dentro del `.env` de la raíz.
+- [x] B17.4 D-13: semilla con Clínica Médica, Cardiología y Dermatología; mismas claves, profesionales, duraciones, precios y horarios. Tests ajustados (`test_api.py`, comentarios, usuarios de `prototipo-turnos.html`) y `tests/test_semilla.py` nuevo (§13.5), validado con 3 roturas de ejemplo.
+
+## Fase B18 — Agente, base de conocimiento e interfaz
+
+- [x] B18.1 `requirements.txt` con `anthropic`, `chromadb`, `python-dotenv` y `python-multipart` en versiones fijas; `pip check` sin conflictos. `.gitignore` con `.env` y `chroma_db/`.
+- [x] B18.2 `ingestar_conocimiento.py`: fragmentación por secciones y párrafos, colección persistente con similitud coseno en `backend/chroma_db/`, `buscar_conocimiento(pregunta, top_k=3)` con distancia y similitud, reemplazo completo al reindexar, telemetría de ChromaDB desactivada. Por consola indexa `politicas_consultorio.md` (o los archivos indicados) y `--buscar` muestra la similitud.
+- [x] B18.3 D-11 y D-12 medidos con el documento real: modelo local `all-MiniLM-L6-v2`, `K = 3`, umbral 0,30.
+- [x] B18.4 `agent.py`: 6 herramientas sobre `service.py` y ChromaDB, bucle de hasta 5 iteraciones (la última sin herramientas), `tools_usadas` y `fuentes` en la respuesta, *fallback* del lado del servidor, clave leída con `python-dotenv`. _(Hecho con variación: el pedido pedía 4 herramientas con `paciente`, `motivo` y `turno_id` numérico; ver historial de la v3.0.0.)_
+- [x] B18.5 `main.py`: `POST /api/chat` y `POST /api/conocimiento` (multipart, solo `ADMIN`); carga inicial del documento base al arrancar. Rutas existentes sin cambios.
+- [x] B18.6 `prototipo-turnos.html`: panel "Asistente IA de Turnos" con herramientas usadas y fuentes por respuesta, recarga de turnos cuando el agente reserva o cancela, y bloque colapsable "📚 Cargar Conocimiento (.md / .txt)". _(Hecho con variación: el pedido nombraba `index.html`, que es el prototipo de la Fase 1.)_
+- [x] B18.7 Tests sin red (AGT-02): `test_conocimiento.py` (24) y `test_agente.py` (25), criterios 21 a 27. Suite completa en verde: 256 pruebas; `test_turnos.py` en 1,63 s (TST-03).
+- [x] B18.8 Prueba con el modelo real (`claude-opus-5-5`) por HTTP, sobre base y ChromaDB temporales: Galeno respondido con su fuente (0,57); reserva de dermatología con `listar_servicios` → `consultar_disponibilidad` → `reservar_turno` y turno `CONFIRMADO` en la base; abstención explícita sobre la ecografía; después de cargar `preparaciones_imagenes.md`, respuesta correcta citando ese documento (0,72), sin reiniciar.
+- [x] B18.10 Prueba en el navegador (verificada por el usuario el 2026-11-30): panel de chat, herramientas y fuentes visibles, recarga de la agenda al reservar o cancelar, carga del `.md` desde el bloque colapsable.
+- [x] B18.11 `iniciar.py`: espera hasta 120 s al backend (antes 20 s) y avisa que el primer arranque puede tardar. Desde la v3.0.0 el backend prepara la base de conocimiento antes de abrir el puerto, y en el primer arranque real superó los 20 s: `iniciar.py` cerraba los dos servidores.
+- [x] B18.12 Red de seguridad de la Clase 6 en `tests/test_agente.py` (spec §13.6, R-1 a R-3): búsqueda de "OSDE", carga dinámica por HTTP y `reservar_turno` sobre un horario ocupado sin duplicar registros. Validada con 3 roturas de ejemplo. `pytest -v`: 259 pruebas en verde. _(Hecho con variación: el pedido esperaba 200 en la carga; la spec fija 201 Created. El pedido nombraba `tests/test_frontend.py`; el archivo es `tests/test_integracion_frontend.py`.)_
+- [x] B18.13 `preparacion_ecografías.md`: preparación por tipo de ecografía, para la carga en vivo. Recuperación verificada con 8 preguntas: la sección correcta siempre queda entre los 3 fragmentos que recibe el agente.
+- [ ] B18.9 Evaluar un modelo de embeddings multilingüe (D-11): el actual separa poco la respuesta del ruido en español.
+
 ## Pendientes fuera de v2.1.0
 
 - [ ] Endpoint de usuarios (hoy la lista sigue local en el frontend).
