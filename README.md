@@ -316,4 +316,5 @@ Fase 2 (`prototipo-turnos.html` + `backend/`):
 
 ---
 
-Última actualización: 1 de noviembre de 2026.
+Última actualización: 24/11/2026
+
