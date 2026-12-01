@@ -245,7 +245,7 @@ cd backend
 .venv/Scripts/python -m pytest
 ```
 
-Cubren los criterios 1 a 27 de [spec.md §8](spec.md), el contrato de la §11 y la §14, los triggers de la base, la concurrencia (con hilos y con procesos) y CORS. Los tests del asistente no usan la red ni la clave del `.env`: simulan el modelo (spec AGT-02).
+Cubren los criterios 1 a 36 de [spec.md §8](spec.md), el contrato de la §11, la §14 y la §15, los triggers de la base, la concurrencia (con hilos y con procesos) y CORS. Los tests del asistente no usan la red ni la clave del `.env`: simulan el modelo (spec AGT-02). Los de webhooks tampoco abren conexiones ni esperan de verdad (spec TST-04).
 
 **Volver a los datos de ejemplo:** con el backend detenido, `cd backend` y `.venv/Scripts/python seed.py --reset`. Borra `turnos.db` y la vuelve a sembrar con fechas relativas a hoy.
 
@@ -292,6 +292,34 @@ cd backend
 1. Preguntá "¿Cómo me preparo para una ecografía abdominal?". El asistente tiene que decir que no tiene esa información.
 2. Como **Admin General**, abrí "📚 Cargar Conocimiento" y subí un `.md` con la preparación (por ejemplo, "## Ecografía abdominal — Ayuno de 8 horas").
 3. Repetí la pregunta. Ahora responde citando el documento nuevo, sin reiniciar el servidor.
+
+## Fase 3 — Confiabilidad: webhooks, anti-bucle y auditoría
+
+Contrato: [spec.md §15](spec.md), con tres reglas:
+
+- **INV-07.** Cada reserva o cancelación exitosa avisa a otro sistema por HTTP, en segundo plano. Si ese sistema falla, el turno no se ve afectado.
+- **INV-08.** El agente corta si repite la misma acción dos veces seguidas, sin gastar más llamadas al modelo.
+- **INV-09.** Cada conversación con el agente queda registrada en la tabla `audit_logs`.
+
+**Configuración opcional**, en el mismo `.env` de la raíz:
+
+```
+WEBHOOK_NOTIFY_URL=https://tu-receptor.example/turnos   # adónde avisar; vacío = no se avisa
+WEBHOOK_INBOUND_TOKEN=un-token-largo-y-secreto          # para que un sistema externo le escriba al agente
+```
+
+Sin estas variables todo funciona igual: no se envían avisos y la simulación desde la pantalla sigue andando.
+
+**Monitor.** Debajo del asistente está el panel colapsable **🛡️ Monitor de Auditoría & Webhooks**. Hay que elegir **Admin General** en la Vista Administrador. Mientras el panel está abierto, muestra las últimas 20 ejecuciones del agente (origen, herramientas, pasos, latencia y estado) y se actualiza cada 4 segundos.
+
+**Prueba del flujo asíncrono:**
+
+1. En el monitor, elegí a Lucía como remitente y escribí "¿Qué obras sociales atienden?".
+2. Tocá **Simular Mensaje Entrante (Webhook)**. El servidor responde `202` al instante.
+3. Unos segundos después aparece en la tabla una fila con origen **📲 Webhook externo**: el agente procesó el mensaje en segundo plano, como Lucía.
+4. Con un número desconocido, el agente actúa como Anónimo: puede consultar, pero no reservar.
+
+Cada aviso saliente se escribe en la consola del backend (`[webhook] … | intento 1/4 | 200`), y su resultado final queda en la tabla `webhook_entregas`.
 
 ## Límites conocidos
 
