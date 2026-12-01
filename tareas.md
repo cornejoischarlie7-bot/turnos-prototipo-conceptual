@@ -386,6 +386,12 @@ Pedido en dos partes: primero la spec (INV-07 a INV-09), después el código. La
   - §11, webhooks, anti-bucle y auditoría (Clase 7), con un diagrama de secuencia del aviso saliente.
   - §12, módulos por capa, grafo de dependencias y comprobaciones ARQ al cierre de la Fase 3: las ocho dan el resultado esperado.
   - Tablas nuevas en la §4 del plan.
+- [x] B20.12 Red de seguridad de la Clase 7 en `tests/test_confiabilidad.py` (spec §13.7, C-1 a C-3):
+  - webhook con `503`, `503` y `200`: exactamente 3 intentos y el turno sigue guardado;
+  - modelo que repite `consultar_turnos` sin fin: corta en la segunda llamada idéntica y registra `circuit_breaker`;
+  - webhook entrante: `202` y registro visible en `GET /api/audit-logs`.
+
+  `pytest -v`: 322 pruebas en verde (turnos 18, agente 34, confiabilidad 3, webhooks 15, auditoría del agente 35 y el resto de la suite).
 - [ ] B20.9 (pendiente, la hace el usuario más adelante) Prueba en el navegador: monitor, simulación de webhook con el modelo real y aparición de la fila en la tabla.
 - [x] B20.10 TST-03: `test_turnos.py` en 1,50 a 1,56 s con la máquina libre (3 corridas), por debajo de los 2 s. Una medición anterior dio 3,9 a 5,5 s, pero el commit anterior, sin estos cambios, tardaba lo mismo en ese momento: era la carga de la máquina.
 

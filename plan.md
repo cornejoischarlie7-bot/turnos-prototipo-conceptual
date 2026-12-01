@@ -629,4 +629,4 @@ Además de las cinco de la §9.3:
 
 Estado al 2026-12-01:
 - Las ocho comprobaciones dan el resultado esperado.
-- Suite completa: 319 pruebas en verde.
+- Suite completa: 322 pruebas en verde, incluida la red de seguridad de la Clase 7 (`tests/test_confiabilidad.py`).

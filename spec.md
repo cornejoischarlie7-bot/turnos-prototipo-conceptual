@@ -1040,6 +1040,14 @@ Archivos: `backend/tests/test_webhooks.py`, `backend/tests/test_auditoria_agente
 | 32, 33 (INV-08) | Repetición idéntica (en vueltas seguidas, en la misma respuesta o con los argumentos en otro orden): no se ejecuta, no se vuelve a llamar al modelo y queda `circuit_breaker`. Repetir algo no consecutivo no corta. El corte conserva una reserva ya hecha. Límite de 5. | `test_criterio_32_…`, `test_criterio_33_…` y los siguientes en `test_agente.py` |
 | 34 a 36 (INV-09) | Una fila por ejecución (chat y webhook), con origen, actor, secuencia, pasos, latencia y estado. Cuerpo inválido o token incorrecto: sin fila. Error: fila con `codigo_error`. Tabla inmutable y con `CHECK`. `GET /api/audit-logs`: últimas 20, solo `ADMIN`. | `tests/test_auditoria_agente.py` |
 
+**Red de seguridad de la Clase 7** (`backend/tests/test_confiabilidad.py`):
+
+| # | Qué verifica | Test |
+|---|---|---|
+| C-1 | INV-07 con el cliente `httpx` real sobre un transporte simulado: `503`, `503` y `200` dan exactamente 3 intentos (esperas `[1, 2]`), el turno queda `CONFIRMADO` y `webhook_entregas` registra `entregado`. | `test_inv07_…` |
+| C-2 | INV-08: un modelo que pediría sin fin `consultar_turnos(fecha="2026-11-25")` corta en la segunda llamada idéntica, sin una tercera llamada al modelo, y `audit_logs` registra `circuit_breaker`. | `test_inv08_…` |
+| C-3 | INV-09: `POST /api/webhooks/externo` responde `202` y la ejecución aparece en `GET /api/audit-logs` con `origen = webhook_externo`. | `test_inv09_…` |
+
 Las seis piezas centrales se validaron con una rotura de ejemplo, comprobando que algún test falla: detector de repetición apagado, reintento ante `4xx`, error registrado como `ok`, reserva sin notificación, token sin verificar y reintentos sin espera.
 
 **Tests existentes que cambian por INV-08.** Ninguna invariante anterior se relaja; cambia lo que el guion del modelo simulado puede pedir:
