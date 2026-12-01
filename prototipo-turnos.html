@@ -19,11 +19,12 @@
 
 <script type="text/babel">
 /* =====================================================================
-   Turnos Pro — Capa 1 (Frontend) de la Fase 2 (plan.md §3.1), contrato spec v3.0.0
+   Turnos Pro — Capa 1 (Frontend) de la Fase 2 (plan.md §3.1), contrato spec v3.1.0
    Derivado de index.html, que queda sin cambios como prototipo de la Fase 1.
    Secciones: 1 Config · 2 API · 3 Tiempo · 4 Ayudas visuales ·
               5 Usuarios locales · 6 UI compartida · 7 Vista Cliente ·
-              8 Vista Administrador · 9 Asistente IA (§14) · 10 App
+              8 Vista Administrador · 9 Asistente IA (§14) ·
+              10 Monitor de Auditoría & Webhooks (§15) · 11 App
    Turnos, servicios, horarios, disponibilidad, bloqueos, auditoría y métricas vienen
    del Backend (spec §11). La UI no decide si una acción es válida: muestra lo que
    responde el servidor.
@@ -102,6 +103,10 @@ const Api = {
   // §14 (v3.0.0) · asistente y base de conocimiento
   chat: (actorId, mensaje, historial) => api('/api/chat', { actorId, method: 'POST', body: { mensaje, historial } }),
   cargarConocimiento: (actorId, form) => api('/api/conocimiento', { actorId, method: 'POST', form }),
+  // §15 (v3.1.0) · confiabilidad: auditoría del agente y webhook entrante
+  auditLogs: (actorId) => api('/api/audit-logs', { actorId }),
+  simularWebhook: (actorId, canal, remitente, mensaje) =>
+    api('/api/webhooks/externo', { actorId, method: 'POST', body: { canal, remitente, mensaje } }),
 };
 // Turno de la API (spec §11.2) → forma que usa la UI. El rol de quien canceló no es campo
 // de Turno (plan §4): se deduce del usuario en cancelado_por_id.
@@ -1071,7 +1076,135 @@ function AsistentePanel({ actor, onCambios }) {
   );
 }
 
-/* ============================ 10. APP ============================ */
+/* ============================ 10. MONITOR DE AUDITORÍA & WEBHOOKS (spec §15) ============================ */
+// Muestra las últimas ejecuciones del agente (audit_logs, INV-09) y permite simular un mensaje entrante por
+// webhook (POST /api/webhooks/externo). Solo ADMIN: con otro usuario el servidor responde 403.
+// Mientras el panel está abierto, consulta el servidor cada pocos segundos.
+const ESTADO_EJECUCION = {
+  ok: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200',
+  error: 'bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200',
+  circuit_breaker: 'bg-amber-100 text-amber-800 dark:bg-amber-900/50 dark:text-amber-200',
+};
+const ORIGEN_EJECUCION = { chat_web: '💬 Chat web', webhook_externo: '📲 Webhook externo' };
+const MONITOR_INTERVALO_MS = 4000;
+const REMITENTE_DESCONOCIDO = '+5491100009999';
+
+function MonitorAuditoria({ actor, onCambios }) {
+  const esAdmin = actor.role === 'ADMIN';
+  const [abierto, setAbierto] = useState(false);
+  const [logs, setLogs] = useState(null);
+  const [error, setError] = useState(null);
+  const [actualizado, setActualizado] = useState(null);
+  const [form, setForm] = useState({ remitente: USERS.find((u) => u.role === 'CLIENTE').telefono, mensaje: '¿Qué obras sociales atienden?' });
+  const [envio, setEnvio] = useState(null);     // { ok, texto } | { ok: false, error }
+  const [busy, setBusy] = useState(false);
+  const vistos = useRef(null);                  // id de las ejecuciones ya mostradas (null antes de la 1.ª lectura)
+
+  const cargar = useCallback(async () => {
+    try {
+      const r = await Api.auditLogs(actor.id);
+      // Una ejecución nueva por webhook que reservó o canceló cambió la agenda de arriba: se recarga.
+      // (Las del chat ya recargan desde el panel del asistente.)
+      const escribio = (l) => l.herramientas.some((h) => h.ok && (h.herramienta === 'reservar_turno' || h.herramienta === 'cancelar_turno'));
+      if (vistos.current && r.some((l) => !vistos.current.has(l.id) && l.origen === 'webhook_externo' && escribio(l))) onCambios();
+      vistos.current = new Set(r.map((l) => l.id));
+      setLogs(r); setError(null); setActualizado(Date.now());
+    } catch (e) { setError(e); }
+  }, [actor.id, onCambios]);
+
+  useEffect(() => {
+    if (!abierto || !esAdmin) return;
+    cargar();
+    const h = setInterval(cargar, MONITOR_INTERVALO_MS);
+    return () => clearInterval(h);
+  }, [abierto, esAdmin, cargar]);
+
+  const simular = async (e) => {
+    e.preventDefault();
+    if (!form.mensaje.trim() || busy) return;
+    setBusy(true); setEnvio(null);
+    try {
+      const r = await Api.simularWebhook(actor.id, 'whatsapp', form.remitente, form.mensaje.trim());
+      setEnvio({ ok: true, texto: `HTTP 202 · status: "${r.status}". El agente trabaja en segundo plano: su ejecución aparece en la tabla en unos segundos.` });
+      setTimeout(cargar, 1500);
+    } catch (err) { setEnvio({ ok: false, error: err }); }
+    setBusy(false);
+  };
+
+  return (
+    <details className={card} onToggle={(e) => setAbierto(e.currentTarget.open)}>
+      <summary className="cursor-pointer select-none px-4 py-3 font-semibold">🛡️ Monitor de Auditoría & Webhooks</summary>
+      <div className="space-y-4 border-t border-slate-200 dark:border-slate-700 p-4">
+        {!esAdmin ? (
+          <Notice tone="warn" icon="lock">Solo un administrador puede ver la auditoría del agente y simular mensajes entrantes: con este usuario el servidor responde 403. Elegí <b>Admin General</b> en la Vista Administrador.</Notice>
+        ) : (
+          <>
+            <form onSubmit={simular} className="space-y-2 rounded-lg bg-slate-50 dark:bg-slate-950/50 p-3">
+              <div className="text-sm font-medium">Simular un mensaje entrante de WhatsApp</div>
+              <p className={`text-xs ${muted}`}>Llama a <span className="font-mono">POST /api/webhooks/externo</span>. El servidor responde 202 al instante y el agente procesa el mensaje después, como el usuario dueño de ese teléfono (o como Anónimo si no hay ninguno).</p>
+              <div className="grid gap-2 sm:grid-cols-[minmax(0,14rem)_minmax(0,1fr)_auto]">
+                <select className={inputCls} value={form.remitente} onChange={(e) => setForm((f) => ({ ...f, remitente: e.target.value }))} aria-label="Remitente">
+                  {USERS.filter((u) => u.role === 'CLIENTE').map((u) => <option key={u.id} value={u.telefono}>{u.nombre} · {u.telefono}</option>)}
+                  <option value={REMITENTE_DESCONOCIDO}>Número desconocido · {REMITENTE_DESCONOCIDO}</option>
+                </select>
+                <input className={inputCls} value={form.mensaje} maxLength={2000} onChange={(e) => setForm((f) => ({ ...f, mensaje: e.target.value }))}
+                  placeholder="Mensaje del paciente" aria-label="Mensaje entrante" />
+                <button className={btnPrimary} disabled={busy || !form.mensaje.trim()}><Icon name="send" />{busy ? 'Enviando…' : 'Simular Mensaje Entrante (Webhook)'}</button>
+              </div>
+              {envio?.ok && <Notice tone="ok" icon="checkCircle">{envio.texto}</Notice>}
+              {envio && !envio.ok && <ErrorNotice error={envio.error} />}
+            </form>
+
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-semibold">Últimas {logs ? logs.length : ''} ejecuciones del agente</span>
+              <span className={muted}>· se actualiza cada {MONITOR_INTERVALO_MS / 1000} s{actualizado ? ` · última lectura ${fmtTime(actualizado)}:${pad(new Date(actualizado).getSeconds())}` : ''}</span>
+              <button className={`${btnGhost} ml-auto py-1`} onClick={cargar}><Icon name="rotate" size={14} />Actualizar</button>
+            </div>
+            {error && <ErrorNotice error={error} />}
+            {logs && logs.length === 0 && <p className={`text-sm ${muted}`}>Todavía no hay ejecuciones. Escribile al asistente o simulá un mensaje entrante.</p>}
+            {logs && logs.length > 0 && (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className={muted}>
+                    <tr className="border-b border-slate-200 dark:border-slate-700">
+                      <th className="py-1.5 pr-3 font-medium">Hora</th><th className="py-1.5 pr-3 font-medium">Origen</th>
+                      <th className="py-1.5 pr-3 font-medium">Mensaje</th><th className="py-1.5 pr-3 font-medium">Herramientas</th>
+                      <th className="py-1.5 pr-3 font-medium text-right">Pasos</th><th className="py-1.5 pr-3 font-medium text-right">Latencia</th>
+                      <th className="py-1.5 font-medium">Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {logs.map((l) => (
+                      <tr key={l.id} className="border-b border-slate-100 dark:border-slate-800 align-top">
+                        <td className="py-1.5 pr-3 whitespace-nowrap">{fmtDT(Date.parse(l.timestamp))}</td>
+                        <td className="py-1.5 pr-3 whitespace-nowrap">{ORIGEN_EJECUCION[l.origen] || l.origen}</td>
+                        <td className="py-1.5 pr-3 max-w-[16rem] truncate" title={l.prompt}>{l.prompt}</td>
+                        <td className="py-1.5 pr-3">
+                          {l.herramientas.length === 0 ? <span className={muted}>—</span> : l.herramientas.map((h, i) => (
+                            <span key={i} className={`mr-1 inline-block font-mono ${h.ok ? '' : 'text-amber-700 dark:text-amber-300'}`} title={h.ok ? 'ok' : h.codigo}>
+                              {h.herramienta}{h.ok ? '' : ` (${h.codigo})`}{i < l.herramientas.length - 1 ? ' →' : ''}
+                            </span>))}
+                        </td>
+                        <td className="py-1.5 pr-3 text-right tabular-nums">{l.pasos}</td>
+                        <td className="py-1.5 pr-3 text-right tabular-nums whitespace-nowrap">{(l.latencia_ms / 1000).toFixed(1)} s</td>
+                        <td className="py-1.5">
+                          <span className={`rounded-full px-2 py-0.5 font-mono font-semibold ${ESTADO_EJECUCION[l.estado]}`}>{l.estado}</span>
+                          {l.codigo_error && <div className="mt-0.5 font-mono text-red-700 dark:text-red-300">{l.codigo_error}</div>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </details>
+  );
+}
+
+/* ============================ 11. APP ============================ */
 function App() {
   const [now, setNow] = useState(() => Date.now());
   const [datos, setDatos] = useState({ turnos: [], services: [], horarios: [], blocks: [] });
@@ -1125,6 +1258,11 @@ function App() {
     return r;
   };
 
+  // Estable entre renders: el monitor la usa dentro de su consulta periódica.
+  const cambiosPorWebhook = useCallback(async () => {
+    await refresh(); toast('info', 'Una ejecución del agente modificó un turno: la agenda se actualizó.');
+  }, [refresh, toast]);
+
   const state = { users: USERS, now, ...datos };
   const clients = USERS.filter((u) => u.role === 'CLIENTE');
   const staff = USERS.filter((u) => u.role !== 'CLIENTE');
@@ -1176,6 +1314,8 @@ function App() {
         {view === 'cliente' ? <ClientView key={clientId} /> : <AdminView key={adminId} />}
         {conexion !== 'offline' && <AsistentePanel key={viewerId} actor={USERS.find((u) => u.id === viewerId)}
           onCambios={async () => { await refresh(); toast('info', 'El asistente modificó un turno: la agenda se actualizó.'); }} />}
+        {conexion !== 'offline' && <MonitorAuditoria key={`monitor-${viewerId}`} actor={USERS.find((u) => u.id === viewerId)}
+          onCambios={cambiosPorWebhook} />}
       </main>
       <Toasts toasts={toasts} />
     </AppCtx.Provider>

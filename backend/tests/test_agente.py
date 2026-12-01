@@ -244,11 +244,13 @@ def test_sin_documentos_el_modelo_recibe_la_nota_de_abstencion(api, con_guion):
 
 # ---------------------------------------------------------------- bucle, límites y errores
 def test_limite_de_5_iteraciones_y_ultima_vuelta_sin_herramientas(api, con_guion):
-    g = con_guion(*[[usa("listar_servicios")] for _ in range(10)])
+    # Cada vuelta pide otra fecha: llamadas distintas, así que el corte por repetición (INV-08) no interviene.
+    g = con_guion(*[[usa("consultar_disponibilidad", servicio_id=uid("s1"), fecha=f"2026-11-{10 + i}")]
+                    for i in range(10)])
     r = chat(api)
     assert len(g.pedidos) == config.AGENTE_MAX_ITERACIONES == 5
     assert [p["tool_choice"]["type"] for p in g.pedidos] == ["auto"] * 4 + ["none"]
-    assert herramientas(r) == ["listar_servicios"] * 4                    # la 5.ª no se ejecuta
+    assert herramientas(r) == ["consultar_disponibilidad"] * 4            # la 5.ª no se ejecuta
     assert r.json()["respuesta"] == agent.MENSAJE_LIMITE
 
 
@@ -339,13 +341,13 @@ def test_red_2_carga_dinamica_por_http_queda_disponible_de_inmediato(api):
 
 def test_red_3_reservar_turno_en_horario_ocupado_no_duplica(api, db_path, con_guion):
     """INV-02: la herramienta `reservar_turno` sobre un horario ocupado devuelve el conflicto y SQLite no cambia,
-    aunque el modelo insista dos veces."""
+    aunque el modelo insista. Desde v3.1.0 la segunda llamada, idéntica, la corta INV-08 sin ejecutarla."""
     inicio = a_iso(LOCAL.replace(hour=10) + timedelta(days=1))                 # jueves 10:00, Dra. Ibáñez (s5)
     primero = api.post("/api/turnos", json={"servicio_id": uid("s5"), "inicio": inicio}, headers=como("c3"))
     assert primero.status_code == 201
-    con_guion([usa("reservar_turno", servicio_id=uid("s5"), inicio=inicio)],
-              [usa("reservar_turno", servicio_id=uid("s5"), inicio=inicio)],
-              [texto("Ese horario ya está tomado. ¿Busco otro?")])
+    g = con_guion([usa("reservar_turno", servicio_id=uid("s5"), inicio=inicio)],
+                  [usa("reservar_turno", servicio_id=uid("s5"), inicio=inicio)],
+                  [texto("Ese horario ya está tomado. ¿Busco otro?")])
     with sqlite3.connect(db_path) as c:
         cantidad_antes = c.execute("SELECT COUNT(*) FROM turno").fetchone()[0]
 
@@ -353,8 +355,70 @@ def test_red_3_reservar_turno_en_horario_ocupado_no_duplica(api, db_path, con_gu
 
     assert r.status_code == 200
     assert [(t["herramienta"], t["ok"], t["codigo"]) for t in r.json()["tools_usadas"]] == \
-        [("reservar_turno", False, "SLOT_UNAVAILABLE")] * 2
+        [("reservar_turno", False, "SLOT_UNAVAILABLE")]                       # la repetición no se ejecuta (INV-08)
+    assert r.json()["respuesta"] == agent.MENSAJE_BUCLE and len(g.pedidos) == 2
     with sqlite3.connect(db_path) as c:
         assert c.execute("SELECT COUNT(*) FROM turno").fetchone()[0] == cantidad_antes
         assert c.execute("SELECT COUNT(*) FROM turno WHERE inicio = ? AND servicio_id = ? AND estado = 'CONFIRMADO'",
                          (inicio, uid("s5"))).fetchone()[0] == 1                  # solo el turno original
+
+
+# ================================================================ INV-08 — Guardrail anti-bucle (§15.2, v3.1.0)
+def ultima_ejecucion(db_path) -> sqlite3.Row:
+    with sqlite3.connect(db_path) as c:
+        c.row_factory = sqlite3.Row
+        return c.execute("SELECT * FROM audit_logs ORDER BY rowid DESC LIMIT 1").fetchone()
+
+
+def test_criterio_32_llamada_repetida_corta_sin_ejecutar_ni_volver_al_modelo(api, db_path, con_guion):
+    pedido = dict(servicio_id=uid("s1"), fecha=MANANA)
+    g = con_guion([usa("consultar_disponibilidad", **pedido)], [usa("consultar_disponibilidad", **pedido)],
+                  [texto("no debería llegar acá")])
+
+    r = chat(api)
+
+    assert r.status_code == 200 and r.json()["respuesta"] == agent.MENSAJE_BUCLE
+    assert herramientas(r) == ["consultar_disponibilidad"]                       # se ejecutó una sola vez
+    assert len(g.pedidos) == 2                                                     # cero tokens después del corte
+    fila = ultima_ejecucion(db_path)
+    assert fila["estado"] == "circuit_breaker" and fila["pasos"] == 2 and fila["codigo_error"] is None
+    assert [(h["herramienta"], h["ok"], h["codigo"]) for h in json.loads(fila["herramientas"])] == [
+        ("consultar_disponibilidad", True, None), ("consultar_disponibilidad", False, agent.CODIGO_BUCLE)]
+
+
+def test_repeticion_dentro_de_la_misma_respuesta_no_ejecuta_nada(api, con_guion):
+    g = con_guion([usa("listar_servicios"), usa("listar_servicios")])
+    r = chat(api)
+    assert herramientas(r) == [] and len(g.pedidos) == 1 and r.json()["respuesta"] == agent.MENSAJE_BUCLE
+
+
+def test_el_orden_de_los_argumentos_no_evita_el_corte(api, con_guion):
+    con_guion([usa("consultar_disponibilidad", servicio_id=uid("s1"), fecha=MANANA)],
+              [usa("consultar_disponibilidad", fecha=MANANA, servicio_id=uid("s1"))])
+    assert chat(api).json()["respuesta"] == agent.MENSAJE_BUCLE
+
+
+def test_repetir_algo_no_consecutivo_o_con_otros_argumentos_no_corta(api, con_guion):
+    con_guion([usa("listar_servicios")], [usa("consultar_disponibilidad", servicio_id=uid("s1"), fecha=MANANA)],
+              [usa("listar_servicios")], [texto("Estos son los servicios.")])
+    r = chat(api)
+    assert herramientas(r) == ["listar_servicios", "consultar_disponibilidad", "listar_servicios"]
+    assert r.json()["respuesta"] == "Estos son los servicios."
+
+
+def test_el_corte_conserva_una_reserva_ya_hecha(api, db_path, con_guion):
+    inicio = a_iso(LOCAL.replace(hour=12) + timedelta(days=1))
+    con_guion([usa("reservar_turno", servicio_id=uid("s5"), inicio=inicio)],
+              [usa("consultar_turnos")], [usa("consultar_turnos")])
+    r = chat(api, quien="c1")
+    assert herramientas(r) == ["reservar_turno", "consultar_turnos"] and r.json()["respuesta"] == agent.MENSAJE_BUCLE
+    turno_id = r.json()["tools_usadas"][0]["resultado"]["id"]
+    assert (turno_id, "CONFIRMADO") in [(t[0], t[4]) for t in turnos_en_base(db_path)]
+
+
+def test_criterio_33_limite_de_iteraciones_queda_como_circuit_breaker(api, db_path, con_guion):
+    con_guion(*[[usa("consultar_disponibilidad", servicio_id=uid("s1"), fecha=f"2026-11-{10 + i}")] for i in range(10)])
+    r = chat(api)
+    assert r.json()["respuesta"] == agent.MENSAJE_LIMITE
+    fila = ultima_ejecucion(db_path)
+    assert fila["estado"] == "circuit_breaker" and fila["pasos"] == 5 and len(json.loads(fila["herramientas"])) == 4

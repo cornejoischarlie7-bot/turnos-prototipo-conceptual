@@ -13,6 +13,9 @@ chromadb==1.5.9           # base vectorial persistente en backend/chroma_db/ (IN
 python-dotenv==1.2.4      # lee ANTHROPIC_API_KEY del .env de la raíz
 python-multipart==0.0.34  # UploadFile en POST /api/conocimiento
 
+# --- Fase 3, Clase 7: confiabilidad (spec §15) ---
+httpx==0.29.0             # notificaciones de webhooks asíncronas con timeout (INV-07); ya la traía anthropic
+
 # --- Pruebas automatizadas ---
 pytest==9.2.0
 httpx2==2.16.2       # cliente HTTP de fastapi.testclient.TestClient (reemplaza a httpx, deprecado)

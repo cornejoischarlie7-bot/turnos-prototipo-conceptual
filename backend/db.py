@@ -1,7 +1,8 @@
 """Capa 3: persistencia en SQLite (INV-03). Esquema y triggers de plan.md §3.3.1 y §3.3.2.
 
-Solo las seis tablas de spec.md §4.1, con exactamente sus campos. Las reglas que la
-base puede reforzar (RN-02, RN-05, RN-06, RN-08, §4.3) se declaran como CHECK y triggers.
+Solo las tablas de spec.md §4.1, con exactamente sus campos: las seis del núcleo, más
+`audit_logs` (INV-09) y `webhook_entregas` (INV-07, D-17), agregadas en la v3.1.0. Las reglas que la
+base puede reforzar (RN-02, RN-05, RN-06, RN-08, §4.3, INV-09) se declaran como CHECK y triggers.
 """
 import sqlite3
 from contextlib import contextmanager
@@ -123,6 +124,43 @@ CREATE TRIGGER IF NOT EXISTS trg_auditoria_sin_update BEFORE UPDATE ON auditoria
 BEGIN SELECT RAISE(ABORT, 'La auditoría es inmutable'); END;
 CREATE TRIGGER IF NOT EXISTS trg_auditoria_sin_borrado BEFORE DELETE ON auditoria_evento
 BEGIN SELECT RAISE(ABORT, 'La auditoría es inmutable'); END;
+
+-- INV-09 (spec §15.5): una fila por ejecución del agente, inmutable.
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id           TEXT PRIMARY KEY,
+  timestamp    TEXT NOT NULL,
+  origen       TEXT NOT NULL CHECK (origen IN ('chat_web', 'webhook_externo')),
+  actor_id     TEXT REFERENCES usuario(id),
+  prompt       TEXT NOT NULL CHECK (length(prompt) BETWEEN 1 AND 2000),
+  herramientas TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(herramientas)),
+  pasos        INTEGER NOT NULL CHECK (pasos BETWEEN 0 AND 5),
+  latencia_ms  INTEGER NOT NULL CHECK (latencia_ms >= 0),
+  estado       TEXT NOT NULL CHECK (estado IN ('ok', 'error', 'circuit_breaker')),
+  codigo_error TEXT,
+  CHECK ((estado = 'error') = (codigo_error IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs (timestamp);
+CREATE TRIGGER IF NOT EXISTS trg_audit_logs_sin_update BEFORE UPDATE ON audit_logs
+BEGIN SELECT RAISE(ABORT, 'audit_logs es inmutable'); END;
+CREATE TRIGGER IF NOT EXISTS trg_audit_logs_sin_borrado BEFORE DELETE ON audit_logs
+BEGIN SELECT RAISE(ABORT, 'audit_logs es inmutable'); END;
+
+-- INV-07 / D-17 (spec §15.3): resultado final de cada notificación saliente, inmutable.
+CREATE TABLE IF NOT EXISTS webhook_entregas (
+  id            TEXT PRIMARY KEY,
+  evento        TEXT NOT NULL CHECK (evento IN ('turno.reservado', 'turno.cancelado')),
+  turno_id      TEXT NOT NULL REFERENCES turno(id),
+  origen        TEXT NOT NULL CHECK (origen IN ('api_rest', 'chat_web', 'webhook_externo')),
+  estado        TEXT NOT NULL CHECK (estado IN ('entregado', 'rechazado', 'fallido')),
+  intentos      INTEGER NOT NULL CHECK (intentos BETWEEN 1 AND 4),
+  ultimo_status INTEGER,
+  ultimo_error  TEXT,
+  registrado_en TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS trg_webhook_entregas_sin_update BEFORE UPDATE ON webhook_entregas
+BEGIN SELECT RAISE(ABORT, 'webhook_entregas es inmutable'); END;
+CREATE TRIGGER IF NOT EXISTS trg_webhook_entregas_sin_borrado BEFORE DELETE ON webhook_entregas
+BEGIN SELECT RAISE(ABORT, 'webhook_entregas es inmutable'); END;
 """
 
 

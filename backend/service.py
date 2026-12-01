@@ -1,8 +1,10 @@
-"""Casos de uso del backend (spec.md §11.3 – §11.13). Une el dominio puro con la base de datos.
+"""Casos de uso del backend (spec.md §11.3 – §11.13 y §15). Une el dominio puro con la base de datos.
 
 Cada función recibe la conexión y el actor (fila de `usuario`, ya autenticado). La hora
 sale de `reloj.ahora()`, que los tests reemplazan para probar las reglas temporales.
 """
+import json
+import re
 import sqlite3
 import uuid
 from datetime import date, datetime, timedelta
@@ -366,3 +368,48 @@ def metricas(conn, actor, desde_txt: str, hasta_txt: str, profesional_id: str | 
             "SELECT inicio, fin FROM bloqueo WHERE profesional_id = ?", (p,))]) for p in profs)
     rol_de = {r["id"]: r["rol"] for r in conn.execute("SELECT id, rol FROM usuario")}
     return {"desde": a_iso(desde), "hasta": a_iso(hasta), **calcular_metricas(turnos, disponibles, rol_de)}
+
+
+
+# ---------------------------------------------------------------- §15 confiabilidad (v3.1.0)
+CAMPOS_AUDIT_LOG = ("id", "timestamp", "origen", "actor_id", "prompt", "herramientas", "pasos", "latencia_ms",
+                    "estado", "codigo_error")
+
+
+def registrar_ejecucion_agente(conn, *, origen: str, actor_id: str | None, prompt: str, herramientas: list[dict],
+                               pasos: int, latencia_ms: int, estado: str, codigo_error: str | None) -> str:
+    """INV-09: una fila de `audit_logs` por ejecución del agente, en su propia transacción."""
+    ejecucion_id = str(uuid.uuid4())
+    with db.transaccion(conn):
+        conn.execute(
+            "INSERT INTO audit_logs (id, timestamp, origen, actor_id, prompt, herramientas, pasos, latencia_ms, estado,"
+            " codigo_error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (ejecucion_id, a_iso(reloj.ahora()), origen, actor_id, prompt,
+             json.dumps(herramientas, ensure_ascii=False), pasos, latencia_ms, estado, codigo_error))
+    return ejecucion_id
+
+
+def listar_audit_logs(conn, actor, limite: int = config.AUDIT_LOGS_LIMITE) -> list[dict]:
+    """`GET /api/audit-logs` (§15.5): las últimas ejecuciones del agente, de la más nueva a la más vieja. Solo ADMIN."""
+    if actor["rol"] != "ADMIN":
+        raise ErrorDominio("FORBIDDEN", "Solo un administrador puede ver la auditoría del agente.")
+    filas = conn.execute("SELECT * FROM audit_logs ORDER BY timestamp DESC, rowid DESC LIMIT ?", (limite,)).fetchall()
+    return [{**_fila(r, CAMPOS_AUDIT_LOG), "herramientas": json.loads(r["herramientas"])} for r in filas]
+
+
+def registrar_entrega_webhook(conn, *, evento_id: str, evento: str, turno_id: str, origen: str, estado: str,
+                              intentos: int, ultimo_status: int | None, ultimo_error: str | None) -> None:
+    """INV-07 / D-17: resultado final de una notificación saliente, después del último intento."""
+    with db.transaccion(conn):
+        conn.execute(
+            "INSERT INTO webhook_entregas (id, evento, turno_id, origen, estado, intentos, ultimo_status, ultimo_error,"
+            " registrado_en) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (evento_id, evento, turno_id, origen, estado, intentos, ultimo_status, ultimo_error, a_iso(reloj.ahora())))
+
+
+def usuario_por_telefono(conn, telefono: str) -> sqlite3.Row | None:
+    """§15.4: el remitente de un webhook externo es un usuario activo si su teléfono coincide; si no, Anónimo."""
+    normalizado = re.sub(r"[\s\-().]", "", telefono or "")
+    if not normalizado:
+        return None
+    return conn.execute("SELECT * FROM usuario WHERE telefono = ? AND activo = 1", (normalizado,)).fetchone()

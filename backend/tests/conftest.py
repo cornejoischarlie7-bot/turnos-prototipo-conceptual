@@ -14,6 +14,7 @@ import ingestar_conocimiento
 import main
 import reloj
 import seed
+import webhooks
 from domain import ErrorDominio
 
 # Miércoles 2026-11-04 10:00 en la zona de operación (UTC-3).
@@ -68,6 +69,48 @@ def asistente_aislado(tmp_path, monkeypatch):
     # un fragmento relacionado da ~0,1 de similitud y uno sin palabras en común, 0.
     monkeypatch.setattr(config, "UMBRAL_SIMILITUD", 0.05)
     monkeypatch.setattr(agent, "_cliente", _sin_modelo_real)
+
+
+class Receptor:
+    """Doble del servicio externo de INV-07 (TST-04): registra cada intento y cada espera, sin red ni sleep.
+
+    `respuestas` es la secuencia de resultados por intento: un código HTTP o una excepción. Cuando se agota,
+    repite el último. Con `url = ""` las notificaciones están apagadas (valor por defecto de los tests).
+    """
+
+    def __init__(self):
+        self.url, self.token = "", ""
+        self.respuestas: list = [200]
+        self.intentos: list[dict] = []
+        self.esperas: list[float] = []
+
+    async def post(self, url, cuerpo, encabezados, timeout):
+        self.intentos.append({"url": url, "cuerpo": cuerpo, "encabezados": encabezados, "timeout": timeout})
+        r = self.respuestas[min(len(self.intentos), len(self.respuestas)) - 1]
+        if isinstance(r, BaseException):
+            raise r
+        return r
+
+    async def esperar(self, segundos):
+        self.esperas.append(segundos)
+
+    def eventos(self) -> list[str]:
+        """Un elemento por evento distinto (los reintentos repiten el mismo `evento_id`)."""
+        vistos = {}
+        for i in self.intentos:
+            vistos.setdefault(i["cuerpo"]["evento_id"], i["cuerpo"]["evento"])
+        return list(vistos.values())
+
+
+@pytest.fixture(autouse=True)
+def receptor(monkeypatch):
+    """§15, TST-04: ningún test abre conexiones HTTP reales, duerme de verdad ni lee las variables del .env."""
+    r = Receptor()
+    monkeypatch.setattr(webhooks, "url_destino", lambda: r.url)
+    monkeypatch.setattr(webhooks, "token_entrada", lambda: r.token)
+    monkeypatch.setattr(webhooks, "_post", r.post)
+    monkeypatch.setattr(webhooks, "_esperar", r.esperar)
+    return r
 
 
 @pytest.fixture

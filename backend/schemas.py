@@ -218,6 +218,36 @@ class ConocimientoOut(Estricto):
     reemplazado: bool
 
 
+class WebhookExternoIn(Estricto):
+    """Cuerpo de `POST /api/webhooks/externo` (§15.4): un mensaje que llega desde otro canal."""
+    canal: Annotated[str, AfterValidator(_no_en_blanco)] = Field(min_length=1, max_length=30, examples=["whatsapp"])
+    remitente: Annotated[str, AfterValidator(_no_en_blanco)] = Field(
+        min_length=1, max_length=50, examples=["+5491155550101"],
+        description="Teléfono del remitente. Si coincide con un usuario activo, el agente actúa como ese usuario; "
+                    "si no, como Anónimo.")
+    mensaje: Annotated[str, AfterValidator(_no_en_blanco)] = Field(
+        min_length=1, max_length=2000, examples=["¿Qué obras sociales atienden?"])
+
+
+class WebhookAceptado(Estricto):
+    """Respuesta `202` de `POST /api/webhooks/externo`: el agente sigue trabajando en segundo plano."""
+    status: Literal["procesando"]
+
+
+class AuditLog(Estricto):
+    """Una ejecución del agente registrada en `audit_logs` (INV-09, §15.5)."""
+    id: str
+    timestamp: str
+    origen: Literal["chat_web", "webhook_externo"]
+    actor_id: str | None
+    prompt: str
+    herramientas: list[dict[str, Any]] = Field(description="Secuencia en orden: herramienta, argumentos, ok, codigo.")
+    pasos: int = Field(description="Llamadas al modelo (0 a 5).")
+    latencia_ms: int
+    estado: Literal["ok", "error", "circuit_breaker"]
+    codigo_error: str | None
+
+
 class ErrorCuerpo(Estricto):
     codigo: str = Field(examples=["SLOT_UNAVAILABLE"])
     mensaje: str = Field(examples=["Ese horario ya fue reservado."])
@@ -230,7 +260,8 @@ class Error(Estricto):
 
 
 DESCRIPCION_ERRORES = {
-    401: "UNAUTHENTICATED: falta `X-Usuario-Id` o no corresponde a un usuario activo.",
+    401: "UNAUTHENTICATED: falta `X-Usuario-Id` o no corresponde a un usuario activo (en los webhooks entrantes, "
+         "también un `X-Webhook-Token` incorrecto).",
     403: "FORBIDDEN o EMAIL_NOT_VERIFIED: el rol del actor no permite la acción.",
     404: "NOT_FOUND: el recurso no existe o el actor no tiene acceso a él.",
     409: "Conflicto con una regla de negocio (SLOT_UNAVAILABLE, CANCELLATION_WINDOW_EXPIRED, "
@@ -238,7 +269,8 @@ DESCRIPCION_ERRORES = {
     422: "VALIDATION_ERROR (cuerpo o parámetros mal formados) o una regla de datos "
          "(INVALID_TIME_RANGE, INVALID_CONTACT, REASON_REQUIRED, INVALID_DOCUMENT).",
     503: "PERSISTENCE_UNAVAILABLE: no se pudo acceder a la base; no quedó ninguna escritura parcial. "
-         "En el asistente: AGENT_UNAVAILABLE o KNOWLEDGE_BASE_UNAVAILABLE.",
+         "En el asistente: AGENT_UNAVAILABLE o KNOWLEDGE_BASE_UNAVAILABLE. En los webhooks entrantes: "
+         "WEBHOOK_UNAVAILABLE.",
 }
 
 

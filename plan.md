@@ -1,15 +1,22 @@
-# plan.md — Fase 2: Arquitectura desacoplada y software real
+# plan.md — Fases 2 y 3: Arquitectura desacoplada, agente asistente y confiabilidad
 
 | Campo | Valor |
 |---|---|
-| Versión | 2.2.0 |
-| Versión anterior | 2.1.0 (contrato ampliado); 2.0.0 (contrato de turnos); antes, plan del prototipo en memoria (Fase 1), en el historial de git |
-| Base normativa | [spec.md](spec.md) v2.2.0 · [historias-de-usuario.md](historias-de-usuario.md) |
+| Versión | 3.1.0 |
+| Versión anterior | 3.0.0 (agente y base de conocimiento, incorporada en esta versión); 2.2.0 (arquitectura en tres capas); 2.1.0 (contrato ampliado); 2.0.0 (contrato de turnos); antes, plan del prototipo en memoria (Fase 1), en el historial de git |
+| Base normativa | [spec.md](spec.md) v3.1.0 · [historias-de-usuario.md](historias-de-usuario.md) |
 | Prototipo de origen | [index.html](index.html) |
-| Fecha | 2026-11-03 |
-| Estado | Pendiente de aprobación |
+| Fecha | 2026-12-01 |
+| Estado | Implementado (Fase 2 y Fase 3) |
 
-> Este plan no agrega reglas: implementa las de spec.md v2.2.0. Si algo de este plan contradice la spec, manda la spec. Los cambios de la versión 2.1.0 están en la §8; la arquitectura en tres capas sobre el código real (v2.2.0), en la §9.
+> Este plan no agrega reglas: implementa las de spec.md v3.1.0. Si algo de este plan contradice la spec, manda la spec.
+>
+> - §1 a §7: diseño original de la Fase 2 (v2.0.0).
+> - §8: cambios de la v2.1.0.
+> - §9: arquitectura en tres capas sobre el código real (v2.2.0).
+> - §10: agente asistente y base de conocimiento (Fase 3, Clase 6, v3.0.0).
+> - §11: confiabilidad, webhooks y auditoría del agente (Fase 3, Clase 7, v3.1.0).
+> - §12: arquitectura completa al cierre de la Fase 3.
 
 ---
 
@@ -284,6 +291,10 @@ Prueba hecha sobre este esquema: rechaza el solapamiento con el mismo profesiona
 | HorarioLaboral | `horario_laboral` | Los 5 de la spec, sin agregados |
 | Bloqueo | `bloqueo` | Los 5 de la spec, sin agregados |
 | AuditoriaEvento | `auditoria_evento` | Los 8 de la spec, sin agregados |
+| AuditLog (v3.1.0) | `audit_logs` | Los 10 de spec §15.5, sin agregados (§11) |
+| WebhookEntrega (v3.1.0) | `webhook_entregas` | Los 9 de spec §15.3, sin agregados (§11) |
+
+La base de conocimiento de la v3.0.0 vive en ChromaDB (`backend/chroma_db/`), no en `turnos.db`: guarda fragmentos de documentos, no entidades de la §4 (§10).
 
 **Lo que el prototipo usa y que, por esta directiva, NO se persiste:**
 
@@ -294,7 +305,7 @@ Prueba hecha sobre este esquema: rechaza el solapamiento con el mismo profesiona
 | `CONFIG` y reloj simulado | Son configuración (`app/config.py`) y reloj (`app/reloj.py`), no datos. |
 | Sesión / token de login | Fuera del contrato v2.0.0. Se usa el encabezado `X-Usuario-Id` (spec D-06). No se crea tabla de sesiones. |
 
-Cualquier tabla nueva (por ejemplo, emails o sesiones) exige primero una versión nueva de la spec §4.
+Cualquier tabla nueva (por ejemplo, emails o sesiones) exige primero una versión nueva de la spec §4. Así se agregaron `audit_logs` y `webhook_entregas`: primero en spec v3.1.0 §4.1, después en `db.py`.
 
 ---
 
@@ -445,3 +456,177 @@ Estado al 2026-11-03: las cinco comprobaciones dan el resultado esperado.
 - **Rutas de módulos.** La §3.2 propone el paquete `app/` (`app/api/turnos.py`, `app/dominio/reglas.py`, `app/dominio/turnos.py`, …). El código real está plano en `backend/` (decisión 7 de la §7). La equivalencia es: `app/dominio/reglas.py` → `domain.py`, `app/dominio/turnos.py` → `service.py`, `app/api/turnos.py` y `app/main.py` → `main.py`, `app/esquemas.py` → `schemas.py`, `app/semilla.py` → `seed.py`.
 - **SQL dentro de los casos de uso.** `service.py` escribe sus consultas SQL directamente sobre la conexión. Cumple ARQ-05 (es la única puerta a la base en tiempo de solicitud), pero mezcla orquestación y acceso a datos. Si la base cambia de motor, conviene extraer un módulo de repositorio en la capa de datos; queda como tarea opcional, sin cambio de contrato.
 - **Excepción de `seed.py`.** Documentada en spec §12.3.
+
+---
+
+## 10. Agente asistente y base de conocimiento (v3.0.0, Clase 6)
+
+Contrato: spec §14, con INV-04 (Fidelidad de Herramientas), INV-05 (Respeto de Invariantes Core) e INV-06 (Grounding Documental y Abstención). **No cambia la §4 ni las rutas existentes**: el agente es un cliente más de `service.py`.
+
+### 10.1 Módulos nuevos
+
+| Módulo | Rol | Depende de |
+|---|---|---|
+| `backend/agent.py` | Bucle manual de herramientas con el SDK oficial `anthropic` (Messages API, `client.beta.messages.create`). Define las 6 herramientas y ejecuta cada una sobre `service.py` o `ingestar_conocimiento.py` con el actor de la solicitud. Devuelve `{respuesta, tools_usadas, fuentes}`. | `service`, `ingestar_conocimiento`, `domain`, `reloj`, `config` |
+| `backend/ingestar_conocimiento.py` | Fragmenta Markdown por encabezados y párrafos, calcula los vectores e indexa en ChromaDB con similitud coseno. `buscar_conocimiento(pregunta, top_k=3)`. También funciona por consola. | `domain`, `config` (y `chromadb`) |
+| `backend/chroma_db/` | Colección persistente `conocimiento` (excluida de Git, telemetría desactivada). | — |
+
+Ninguno de los dos importa `fastapi` ni `sqlite3` (ARQ-04, ARQ-05). `main.py` agrega `POST /api/chat` y `POST /api/conocimiento` (multipart, solo `ADMIN`) y, al arrancar, indexa `politicas_consultorio.md` si todavía no está.
+
+### 10.2 Parámetros (spec D-10 a D-12)
+
+| Parámetro | Valor | Dónde |
+|---|---|---|
+| Modelo | `claude-opus-5-5`, esfuerzo `medium`, *fallback* del lado del servidor | `config.AGENTE_MODELO`, `AGENTE_ESFUERZO` |
+| Clave | `ANTHROPIC_API_KEY` en el `.env` de la raíz (AGT-01) | `python-dotenv` |
+| Iteraciones | 5 llamadas al modelo; en la última no se ofrecen herramientas | `config.AGENTE_MAX_ITERACIONES` |
+| Embeddings | `all-MiniLM-L6-v2` local (ONNX, 384 dimensiones) | `ingestar_conocimiento._embeber` |
+| Recuperación | `K = 3`, umbral de similitud 0,30 | `config.TOP_K`, `UMBRAL_SIMILITUD` |
+
+### 10.3 Verificación
+
+- `test_agente.py` y `test_conocimiento.py`: criterios 21 a 27 y red de seguridad R-1 a R-3 (spec §13.6).
+- `test_semilla.py`: coincidencia entre la semilla y `politicas_consultorio.md` (spec §13.5).
+- El modelo se reemplaza por un guion determinista y los embeddings por una bolsa de palabras (AGT-02).
+- Prueba manual con el modelo real y en el navegador: tareas B18.8 y B18.10.
+
+---
+
+## 11. Confiabilidad, webhooks y auditoría del agente (v3.1.0, Clase 7)
+
+Contrato: spec §15, con INV-07 (Desacoplamiento y Resiliencia de Webhooks), INV-08 (Guardrail Anti-Bucle y Circuit Breaker) e INV-09 (Trazabilidad y Auditoría Persistente).
+
+### 11.1 Notificaciones salientes (INV-07)
+
+```mermaid
+sequenceDiagram
+    participant N as Navegador
+    participant M as main.py
+    participant S as service.py
+    participant DB as turnos.db
+    participant W as webhooks.py
+    participant R as Receptor externo
+    N->>M: POST /api/turnos
+    M->>S: crear_turno
+    S->>DB: BEGIN IMMEDIATE … COMMIT
+    M-->>N: 201 (la respuesta ya salió)
+    M->>W: BackgroundTasks: enviar_notificacion_webhook
+    loop hasta 4 intentos (esperas 1, 2, 4 s; 3 s por intento)
+        W->>R: POST WEBHOOK_NOTIFY_URL
+    end
+    W->>DB: webhook_entregas (conexión y transacción propias)
+```
+
+- **Cuándo se programa.** `main.py` programa el aviso solo después de que el caso de uso devolvió, es decir, con el commit hecho. Lo hace en:
+  - reservar y cancelar;
+  - cada turno cancelado por un bloqueo;
+  - cada `reservar_turno` / `cancelar_turno` exitoso del agente, aunque después el agente termine en `503`.
+- **Reintentos.** `webhooks.py` usa `httpx.AsyncClient` y corta cada intento con `asyncio.wait_for` a los 3 s. Reintenta ante error de red, timeout o `>= 500`; cualquier otro código corta sin reintentar.
+- **Resultado.** Cada intento se escribe en la consola del backend y el resultado final en `webhook_entregas`. Ningún error del envío llega a la solicitud.
+- **Sin `WEBHOOK_NOTIFY_URL`.** Se avisa en consola y no se envía nada.
+
+### 11.2 Corte por repetición y auditoría (INV-08, INV-09)
+
+`agent.responder` separa dos cosas:
+
+- **`_bucle`.** Antes de ejecutar las herramientas de cada respuesta del modelo, compara su firma (nombre + argumentos como JSON canónico) con la llamada anterior. Si alguna es idéntica, no ejecuta ninguna, no vuelve a llamar al modelo y responde `MENSAJE_BUCLE`.
+- **`responder`.** Mide la latencia con `time.perf_counter()` y, en un `finally`, registra la ejecución con `service.registrar_ejecucion_agente`, en su propia transacción. El estado es `ok`, `error` (con `codigo_error`) o `circuit_breaker`. Si el registro falla, la respuesta no cambia.
+
+### 11.3 Entrada desde un canal externo
+
+`POST /api/webhooks/externo` recibe `{canal, remitente, mensaje}`:
+
+1. Verifica la llamada: `X-Webhook-Token` igual a `WEBHOOK_INBOUND_TOKEN`, o `X-Usuario-Id` de un `ADMIN` para la simulación.
+2. Responde `202 {"status": "procesando"}`.
+3. En una tarea de `BackgroundTasks`:
+   - abre su propia conexión;
+   - busca al usuario por el teléfono del `remitente` (si no hay, Anónimo);
+   - ejecuta al agente con `origen = webhook_externo` en un hilo (`asyncio.to_thread`);
+   - después envía los avisos de lo que haya reservado o cancelado.
+
+`GET /api/audit-logs` devuelve las últimas 20 filas de `audit_logs`, solo para `ADMIN`.
+
+### 11.4 Frontend
+
+`prototipo-turnos.html` agrega `Api.auditLogs` y `Api.simularWebhook`, y el componente `MonitorAuditoria`:
+- Es un panel colapsable "🛡️ Monitor de Auditoría & Webhooks".
+- Mientras está abierto, consulta `GET /api/audit-logs` cada 4 s.
+- Tiene el botón "Simular Mensaje Entrante (Webhook)".
+- Si una ejecución por webhook reservó o canceló, recarga la agenda.
+
+El navegador no conoce el token de entrada.
+
+### 11.5 Verificación
+
+| Archivo | Qué cubre |
+|---|---|
+| `tests/test_webhooks.py` | Criterios 28 a 31: reintentos, esperas, timeout estricto, `4xx` sin reintento, sin URL, eventos del agente y de bloqueos, cuerpo sin datos de contacto. |
+| `tests/test_agente.py` (final) | Criterios 32 y 33: repetición en vueltas seguidas, en la misma respuesta y con los argumentos en otro orden; el corte conserva lo hecho. |
+| `tests/test_auditoria_agente.py` | Criterios 34 a 36: una fila por ejecución, webhook entrante (token, simulación, remitente), errores, inmutabilidad, `CHECK` y `GET /api/audit-logs`. |
+
+- **Sin red ni esperas reales (TST-04).** El doble `Receptor` de `conftest.py` reemplaza el envío y las esperas.
+- **Roturas de ejemplo.** Seis roturas hacen fallar algún test (tarea B20.7).
+- **Prueba con `httpx` real** contra un receptor local: tarea B20.8.
+
+---
+
+## 12. Arquitectura al cierre de la Fase 3 (v3.1.0)
+
+### 12.1 Módulos por capa
+
+Completa la tabla de la §9.1 con lo que agregaron las Clases 6 y 7.
+
+| Capa | Archivo | Rol | Depende de |
+|---|---|---|---|
+| Presentación | `prototipo-turnos.html` | Vistas de cliente y administrador, panel del asistente y monitor de auditoría. | Solo el contrato HTTP (spec §11, §14, §15) |
+| Negocio · adaptador HTTP | `backend/main.py` | 20 operaciones (método + ruta), `BackgroundTasks` de INV-07, verificación del webhook entrante. | `schemas`, `service`, `agent`, `ingestar_conocimiento`, `webhooks`, `domain`, `db.connect`, `seed`, `config` |
+| Negocio · casos de uso | `backend/service.py` | Casos de uso de la §11 y, desde v3.1.0, `registrar_ejecucion_agente`, `listar_audit_logs`, `registrar_entrega_webhook` y `usuario_por_telefono`. | `domain`, `db`, `reloj`, `config` |
+| Negocio · agente | `backend/agent.py` | Bucle del modelo, herramientas, INV-08 e INV-09. | `service`, `ingestar_conocimiento`, `domain`, `reloj`, `config` |
+| Negocio · integración | `backend/webhooks.py` | Avisos salientes con reintentos (INV-07). | `service`, `db.connect`, `config` (y `httpx`) |
+| Negocio · conocimiento | `backend/ingestar_conocimiento.py` | Fragmentación, indexación y búsqueda vectorial (INV-06). | `domain`, `config` (y `chromadb`) |
+| Negocio · dominio | `backend/domain.py` | Reglas puras y catálogo de errores (incluidos los de §14 y §15). | `config` |
+| Datos | `backend/db.py` | Ocho tablas de spec §4.1, triggers e índices. | Solo la biblioteca estándar |
+| Datos | `backend/turnos.db`, `backend/chroma_db/` | SQLite y ChromaDB (no versionados). | — |
+| Transversal | `backend/config.py`, `backend/reloj.py` | Parámetros y hora UTC. | Solo la biblioteca estándar |
+
+### 12.2 Grafo de dependencias
+
+```mermaid
+flowchart TB
+    UI["prototipo-turnos.html"] -- "HTTP §11 · §14 · §15" --> main
+    main --> schemas
+    main --> service
+    main --> agent
+    main --> kb["ingestar_conocimiento"]
+    main --> webhooks
+    main --> domain
+    main --> db
+    main -. "arranque" .-> seed
+    agent --> service
+    agent --> kb
+    agent --> domain
+    webhooks --> service
+    webhooks -. "connect" .-> db
+    kb --> domain
+    service --> domain
+    service --> db
+    seed --> db
+    seed -. "excepción" .-> domain
+```
+
+- **Sin ciclos.** Las flechas apuntan hacia abajo.
+- **`webhooks → db` es solo `db.connect`.** La tarea en segundo plano no puede usar la conexión de la solicitud, que ya se cerró. Es el mismo uso que hace `main.py`, sin SQL propio (ARQ-05).
+
+### 12.3 Comprobaciones
+
+Además de las cinco de la §9.3:
+
+| Regla | Comprobación | Resultado esperado |
+|---|---|---|
+| ARQ-04 en los módulos nuevos | `grep -nE "fastapi\|import sqlite3" backend/agent.py backend/ingestar_conocimiento.py backend/webhooks.py` | Solo menciones en comentarios, ningún `import` |
+| ARQ-05 en los módulos nuevos | `grep -n "execute" backend/agent.py backend/ingestar_conocimiento.py backend/webhooks.py` | Sin coincidencias |
+| INV-03 (§4) | `test_reglas.py::test_esquema_solo_tablas_de_la_spec` | Exactamente las ocho tablas de la §4.1 |
+
+Estado al 2026-12-01:
+- Las ocho comprobaciones dan el resultado esperado.
+- Suite completa: 319 pruebas en verde.

@@ -2,15 +2,50 @@
 
 | Campo | Valor |
 |---|---|
-| Versión | 3.0.0 (Fase 3, Clase 6 — Agente asistente y base de conocimiento vectorial) |
-| Versión anterior | 2.3.2 (integración con el frontend); 2.3.1 (casos de borde); 2.3.0 (matriz de tests); 2.2.0 (arquitectura en tres capas); 2.1.0 (contrato ampliado); 2.0.0 (contrato de turnos); 0.1.0 (MVP, Fase 1 — prototipo en memoria) |
+| Versión | 3.1.0 (Fase 3, Clase 7 — Confiabilidad, webhooks y guardrails operativos) |
+| Versión anterior | 3.0.0 (agente asistente y base de conocimiento); 2.3.2 (integración con el frontend); 2.3.1 (casos de borde); 2.3.0 (matriz de tests); 2.2.0 (arquitectura en tres capas); 2.1.0 (contrato ampliado); 2.0.0 (contrato de turnos); 0.1.0 (MVP, Fase 1 — prototipo en memoria) |
 | Estado | Borrador para revisión |
 | Metodología | Spec-Driven Development (SDD) |
-| Fecha | 2026-11-30 |
+| Fecha | 2026-12-01 |
 
 > Este documento es el **contrato del sistema**. Todo código, test y decisión de diseño debe poder trazarse a una sección de este archivo. Si el código y la spec divergen, se corrige primero la spec y luego el código.
 
 Palabras clave normativas: **DEBE** (obligatorio), **NO DEBE** (prohibido), **PUEDE** (opcional), según RFC 2119.
+
+### Cambios de la versión 3.1.0
+
+| Sección | Cambio |
+|---|---|
+| §3 (RN-01 a RN-08, INV-01 a INV-06), §11 (contrato de turnos) | **Sin cambios** en el texto de las reglas ni en las respuestas de las rutas existentes. Reservar y cancelar ahora además notifican en segundo plano (INV-07), sin cambiar el código HTTP ni el cuerpo de la respuesta. |
+| §3.0 | Se agregan a la tabla **INV-07**, **INV-08** e **INV-09** (definidas en la §15.2). |
+| §4 | **Nuevas entidades de soporte `AuditLog`** (tabla `audit_logs`, INV-09) y **`WebhookEntrega`** (tabla `webhook_entregas`, INV-07, D-17). INV-03 obliga a declararlas acá antes de crearlas. |
+| §7 | Nuevo código `WEBHOOK_UNAVAILABLE`. |
+| §8 | Nuevos criterios 28 a 36. |
+| §9 | Nuevas decisiones D-16 a D-20. |
+| §10 | Trazabilidad ampliada con INV-07 a INV-09. |
+| §13.4 | Sin cambios: las dos rutas nuevas (`POST /api/webhooks/externo` y `GET /api/audit-logs`) se usan desde el monitor de `prototipo-turnos.html`, así que I-2 las cubre. |
+| §13.6 | Dos tests existentes cambian su resultado esperado por INV-08 (ver §13.7). |
+| §13.7 | **Nuevo:** tests de confiabilidad, webhooks y auditoría del agente. |
+| §14.3 | El límite de iteraciones pasa a formar parte de INV-08; se agrega la detección de llamadas repetidas. |
+| §15 | **Nuevo:** módulo de Confiabilidad, Webhooks y Guardrails Operativos, con las rutas `POST /api/webhooks/externo` y `GET /api/audit-logs` y el monitor del frontend. |
+
+#### Diferencias entre los pedidos de la Clase 7 y la spec
+
+La Clase 7 tuvo dos pedidos: el de la spec (INV-07 a INV-09) y el de implementación. Donde el segundo precisó o cambió algo de la primera versión de esta sección, se adoptó y quedó escrito acá.
+
+| Pedido | Resolución | Motivo |
+|---|---|---|
+| "Hasta 3 reintentos con espera 1 s, 2 s, 4 s" | 1 intento inicial + 3 reintentos = **4 intentos** como máximo. Las esperas de 1, 2 y 4 s van antes de cada reintento. | Es la lectura literal: tres esperas, una antes de cada reintento. |
+| Reintentar "ante errores de red o códigos HTTP >= 500" | Se reintenta ante error de red, timeout o `5xx`. Cualquier otro código fuera de `2xx` (incluido `429`) corta sin reintentar. | Adoptado del pedido de implementación. La primera versión de la spec también reintentaba ante `429`. |
+| "Toda reserva o cancelación exitosa" | Incluye reservas y cancelaciones hechas por la API REST, por el agente (chat o webhook externo) y los turnos que cancela un bloqueo confirmado (RN-05). | Una cancelación por bloqueo también es una cancelación exitosa. |
+| Módulo `webhooks.py` | Adoptado (la primera versión lo llamaba `notificaciones.py`). | Solo cambia el nombre. |
+| "Guardar el resultado final de entrega en SQLite" | Nueva entidad `WebhookEntrega` (tabla `webhook_entregas`, §15.3). Resuelve D-17. | INV-03 exige declarar en la §4 toda tabla nueva. |
+| `POST /api/webhooks/externo` con `{canal, remitente, mensaje}` que responde `202 {"status": "procesando"}` y ejecuta el agente en segundo plano | Adoptado. Reemplaza a `POST /api/webhooks/agente`, que era sincrónica. El agente actúa como el usuario activo cuyo teléfono es `remitente`, o como Anónimo. | INV-09 nombra el origen `webhook_externo`. Un canal externo no espera la respuesta del agente. |
+| Autenticación del webhook entrante | El pedido no la menciona. Se conserva `X-Webhook-Token` (D-18) y se agrega que un `ADMIN` (`X-Usuario-Id`) puede simular la llamada desde el monitor. | Sin autenticación, cualquiera podría hacer reservar al agente en nombre de un teléfono. El navegador no debe guardar el token. |
+| `GET /api/audit-logs` con las últimas 20 ejecuciones | Adoptado, solo para `ADMIN`. Resuelve D-20. | Los mensajes de los pacientes son datos personales (RBAC-04). |
+| Monitor "🛡️ Monitor de Auditoría & Webhooks" | Panel colapsable en `prototipo-turnos.html`, debajo del asistente. Consulta `GET /api/audit-logs` cada 4 s mientras está abierto. | AGT-03: las rutas nuevas se usan desde el frontend, así I-2 las cubre. |
+| Tabla `audit_logs` | Se conserva el nombre en inglés pedido, aunque el resto de las tablas está en español (`auditoria_evento`). Es una entidad distinta de `AuditoriaEvento` (RN-08). | RN-08 registra cambios de turnos; INV-09 registra ejecuciones del agente. Una reserva por chat deja una fila en cada tabla. |
+| "Cantidad de pasos" | Se define como la cantidad de llamadas al modelo (de 0 a 5). Las herramientas se cuentan en la secuencia. | El pedido no lo definía y el límite de INV-08 se cuenta en llamadas al modelo. |
 
 ### Cambios de la versión 3.0.0
 
@@ -201,8 +236,11 @@ A partir de la versión 2.0.0, las tres reglas que gobiernan el backend se ident
 | **INV-04** | Fidelidad de Herramientas del agente (§14.2) | **Nueva en v3.0.0** |
 | **INV-05** | Respeto de Invariantes Core por el agente (§14.2) | **Nueva en v3.0.0** |
 | **INV-06** | Grounding Documental y Abstención (§14.2) | **Nueva en v3.0.0** |
+| **INV-07** | Desacoplamiento y Resiliencia de Webhooks (§15.2) | **Nueva en v3.1.0** |
+| **INV-08** | Guardrail Anti-Bucle y Circuit Breaker del agente (§15.2) | **Nueva en v3.1.0** |
+| **INV-09** | Trazabilidad y Auditoría Persistente del agente (§15.2) | **Nueva en v3.1.0** |
 
-INV-04 a INV-06 gobiernan al agente asistente de la Fase 3. No modifican ni relajan INV-01 a INV-03: el agente es un cliente más del núcleo de negocio.
+INV-04 a INV-06 gobiernan al agente asistente de la Fase 3. No modifican ni relajan INV-01 a INV-03: el agente es un cliente más del núcleo de negocio. INV-07 a INV-09 agregan confiabilidad operativa y tampoco relajan ninguna regla anterior: una notificación nunca condiciona una transacción (INV-03) y el corte del agente nunca ejecuta una herramienta pendiente (INV-04).
 
 ### RN-01 — Ventana mínima de cancelación
 
@@ -330,6 +368,8 @@ Estados: `CONFIRMADO` → `CANCELADO` | `COMPLETADO` | `AUSENTE`.
 | **HorarioLaboral** | `id`, `profesional_id`, `dia_semana` (0–6), `hora_inicio`, `hora_fin` | Disponibilidad semanal recurrente (F-08). |
 | **Bloqueo** | `id`, `profesional_id`, `inicio`, `fin`, `motivo` | Rangos no reservables (F-09, RN-05). |
 | **AuditoriaEvento** | `id`, `entidad`, `entidad_id`, `accion`, `actor_id`, `rol`, `ocurrido_en`, `detalle` | Trazabilidad inmutable (RN-08). |
+| **AuditLog** (tabla `audit_logs`, v3.1.0) | `id`, `timestamp`, `origen`, `actor_id`, `prompt`, `herramientas`, `pasos`, `latencia_ms`, `estado`, `codigo_error` | Registro inmutable de cada ejecución del agente (INV-09). Detalle de columnas en la §15.5. |
+| **WebhookEntrega** (tabla `webhook_entregas`, v3.1.0) | `id` (= `evento_id`), `evento`, `turno_id`, `origen`, `estado`, `intentos`, `ultimo_status`, `ultimo_error`, `registrado_en` | Resultado final, inmutable, de cada notificación saliente (INV-07, D-17). Detalle en la §15.3. |
 
 ### 4.2 Relaciones y cardinalidad
 
@@ -341,6 +381,8 @@ Usuario (PROFESIONAL) 1 ──── N Turno      (como profesional atendiendo)
 Usuario (CLIENTE)     1 ──── N Turno      (como cliente reservando)
 Servicio              1 ──── N Turno
 Usuario               1 ──── N AuditoriaEvento (actor)
+Usuario               1 ──── N AuditLog        (actor, opcional: el Anónimo no tiene usuario)
+Turno                 1 ──── N WebhookEntrega  (un aviso por cada reserva o cancelación)
 ```
 
 ```mermaid
@@ -352,6 +394,8 @@ erDiagram
     USUARIO ||--o{ TURNO : "atiende (profesional)"
     SERVICIO ||--o{ TURNO : "es reservado en"
     USUARIO ||--o{ AUDITORIA_EVENTO : "origina"
+    USUARIO |o--o{ AUDIT_LOG : "conversa (opcional)"
+    TURNO ||--o{ WEBHOOK_ENTREGA : "se notifica en"
 
     USUARIO {
         uuid id PK
@@ -401,6 +445,27 @@ erDiagram
         string accion
         uuid actor_id FK
         timestamp ocurrido_en
+    }
+    AUDIT_LOG {
+        uuid id PK
+        timestamp timestamp
+        enum origen
+        uuid actor_id FK
+        string prompt
+        json herramientas
+        int pasos
+        int latencia_ms
+        enum estado
+        string codigo_error
+    }
+    WEBHOOK_ENTREGA {
+        uuid id PK
+        string evento
+        uuid turno_id FK
+        enum origen
+        enum estado
+        int intentos
+        int ultimo_status
     }
 ```
 
@@ -458,6 +523,7 @@ Alcance: el `PROFESIONAL` ve solo las suyas; el `ADMIN` ve las globales y por pr
 | `AGENT_UNAVAILABLE` | 503 | §14.3 (el modelo de lenguaje no responde o falta su configuración) |
 | `KNOWLEDGE_BASE_UNAVAILABLE` | 503 | §14.4, INV-06 (ChromaDB no responde) |
 | `INVALID_DOCUMENT` | 422 | §14.4 (documento vacío, demasiado grande o sin texto utilizable) |
+| `WEBHOOK_UNAVAILABLE` | 503 | §15.4 (la ruta de webhook entrante no tiene token configurado en el `.env`) |
 
 ---
 
@@ -490,6 +556,15 @@ Alcance: el `PROFESIONAL` ve solo las suyas; el `ADMIN` ve las globales y por pr
 25. **Consulta documental (INV-06)**: *Dado* `politicas_consultorio.md` cargado, *cuando* se pregunta si el centro atiende a afiliados de Galeno, *entonces* la `respuesta` lo confirma y `fuentes` incluye al menos un fragmento de ese documento.
 26. **Abstención y carga en vivo (INV-06)**: *Dado* que ningún documento cargado trata la preparación para una ecografía, *cuando* se pregunta cómo prepararse, *entonces* el agente se abstiene explícitamente y `fuentes` no respalda ninguna preparación. *Cuando* un `ADMIN` carga con `POST /api/conocimiento` un documento con esa preparación y se repite la pregunta, *entonces* la `respuesta` la informa citando el documento nuevo, sin reiniciar el backend.
 27. **Permisos de la base de conocimiento (§14.4)**: *Dado* un `CLIENTE` o `PROFESIONAL`, *cuando* llama a `POST /api/conocimiento`, *entonces* `403 FORBIDDEN` y la colección no cambia; sin actor, `401 UNAUTHENTICATED`.
+28. **Webhook caído no revierte (INV-07)**: *Dado* `WEBHOOK_NOTIFY_URL` apuntando a un servicio que siempre falla o demora más de 3 s, *cuando* un cliente reserva con `POST /api/turnos`, *entonces* la respuesta es `201` sin esperar a la notificación, el turno queda `CONFIRMADO` en `turnos.db` y se hacen exactamente 4 intentos, separados por esperas de 1, 2 y 4 s, cada uno con timeout de 3 s.
+29. **Reintento exitoso (INV-07)**: *Dado* un receptor que falla con `503` la primera vez y responde `200` la segunda, *cuando* se cancela un turno, *entonces* hay exactamente 2 intentos con el mismo `evento_id`, separados por 1 s, y `webhook_entregas` registra `entregado`. Un receptor que responde un `4xx` recibe un solo intento y queda `rechazado`.
+30. **Sin URL configurada (INV-07)**: *Dado* `WEBHOOK_NOTIFY_URL` vacía, *cuando* se reserva o se cancela, *entonces* la operación responde igual que en la v3.0.0 y no se hace ningún intento de envío.
+31. **Notificación desde el agente y desde un bloqueo (INV-07)**: *Dado* una reserva exitosa hecha con `reservar_turno` y un bloqueo confirmado que cancela 2 turnos, *entonces* se envían 1 evento `turno.reservado` (`origen = chat_web`) y 2 eventos `turno.cancelado` (`origen = api_rest`). Un `reservar_turno` que devolvió `SLOT_UNAVAILABLE` no envía nada.
+32. **Llamada repetida (INV-08)**: *Dado* un modelo que pide `consultar_disponibilidad` con los mismos argumentos dos veces seguidas, *entonces* la herramienta se ejecuta una sola vez, el modelo no recibe ninguna llamada más después de la repetición, la `respuesta` es el mensaje de corte seguro (§15.2) y `audit_logs` registra `estado = circuit_breaker`.
+33. **Límite de iteraciones (INV-08)**: *Dado* un modelo que pide herramientas distintas en cada vuelta, *entonces* se hacen como máximo 5 llamadas al modelo, la quinta sin herramientas, y si igual pide una, no se ejecuta y `audit_logs` registra `estado = circuit_breaker`.
+34. **Auditoría del chat (INV-09)**: *Dado* un `POST /api/chat` que reserva un turno, *entonces* `audit_logs` tiene exactamente una fila nueva con `origen = chat_web`, el `actor_id` del encabezado, el `prompt` recibido, la secuencia `[listar_servicios, consultar_disponibilidad, reservar_turno]` en orden, `pasos` igual a las llamadas al modelo, `latencia_ms ≥ 0` y `estado = ok`.
+35. **Auditoría del webhook externo (INV-09)**: *Dado* un `POST /api/webhooks/externo` con el token correcto y el teléfono de un cliente como `remitente`, *entonces* responde `202 {"status": "procesando"}` y, en segundo plano, se registra una fila con `origen = webhook_externo` y el `actor_id` de ese cliente. Con un token incorrecto: `401 UNAUTHENTICATED`, el agente no se ejecuta y no se registra ninguna fila. `GET /api/audit-logs` devuelve al `ADMIN` las últimas 20 filas, de la más nueva a la más vieja; otro rol recibe `403`.
+36. **Auditoría del error (INV-09)**: *Dado* que el modelo no responde, *cuando* se llama a `POST /api/chat`, *entonces* la respuesta es `503 AGENT_UNAVAILABLE` y `audit_logs` registra `estado = error` con `codigo_error = AGENT_UNAVAILABLE`. Un `UPDATE` o `DELETE` sobre `audit_logs` es rechazado por la base.
 
 ---
 
@@ -512,6 +587,11 @@ Alcance: el `PROFESIONAL` ve solo las suyas; el `ADMIN` ve las globales y por pr
 | D-13 | El catálogo de la semilla (consulta general, terapia, nutrición) no coincide con las especialidades de `politicas_consultorio.md` (Clínica Médica, Cardiología, Dermatología). ¿Cuál se ajusta? | **Resuelta en v3.0.0:** se ajustó la semilla. Dra. Ana Martínez = Clínica Médica (`s1`, `s2`), Dr. Bruno Salas = Cardiología (`s3`, `s4`), Dra. Carla Ibáñez = Dermatología (`s5`, `s6`). Cambian solo nombres y descripciones (la descripción empieza con la especialidad, porque la §4 no tiene ese campo) y el título de la profesional `p3`. Claves, profesionales, duraciones, precios y horarios no cambian. La coincidencia se verifica en la §13.5. `index.html` (Fase 1) conserva su catálogo propio. |
 | D-14 | ¿Dónde vive el historial de la conversación? | En el cliente: cada `POST /api/chat` envía los mensajes anteriores. El backend no guarda estado entre solicitudes (§12.1). Persistirlo requiere una entidad nueva en la §4. |
 | D-15 | ¿Se audita la carga de documentos (RN-08)? | No en v3.0.0: RN-08 cubre turnos, servicios, horarios y bloqueos. Auditarla requiere ampliar la §4. |
+| D-16 | ¿Qué garantía de entrega tienen las notificaciones de INV-07? | **Al menos un intento y como máximo cuatro, sin cola persistente.** Si el backend se detiene con una notificación pendiente, esa notificación se pierde: el turno no se ve afectado. Un receptor puede recibir el mismo evento dos veces (por ejemplo, si respondió tarde), y lo deduplica con `evento_id`. Una cola persistente (patrón *outbox*) requiere ampliar la §4. |
+| D-17 | ¿Se guardan los resultados de los webhooks? | **Resuelta en v3.1.0:** cada intento se escribe en la consola del servidor, y el resultado final (`entregado`, `rechazado` o `fallido`) en la tabla `webhook_entregas` (§15.3), con su propia conexión y transacción. Si esa escritura falla, solo se informa en consola: el turno no se ve afectado. No hay ruta para leerla todavía. |
+| D-18 | ¿Cómo se autentica el sistema externo que llama a `POST /api/webhooks/externo`? | Con el encabezado `X-Webhook-Token`, que DEBE coincidir con `WEBHOOK_INBOUND_TOKEN` del `.env` (comparación en tiempo constante). El sistema externo responde por la identidad del `remitente`: el agente actúa como el usuario activo con ese teléfono. Desde el monitor, un `ADMIN` puede simular la llamada con `X-Usuario-Id` en lugar del token. Una firma HMAC por solicitud queda para una versión posterior. |
+| D-19 | ¿Las notificaciones salientes se firman? | No en v3.1.0. El cuerpo no lleva datos de contacto (§15.3), así que un receptor falso no obtiene datos personales. La firma queda para la misma versión que D-18. |
+| D-20 | ¿Quién puede leer `audit_logs`? | **Resuelta en v3.1.0:** solo el `ADMIN`, con `GET /api/audit-logs` (las últimas 20 ejecuciones), que usa el monitor de `prototipo-turnos.html`. `CLIENTE` y `PROFESIONAL`: `403`. |
 
 ---
 
@@ -537,6 +617,9 @@ Alcance: el `PROFESIONAL` ve solo las suyas; el `ADMIN` ve las globales y por pr
 | INV-04 | `agent.responder` y `agent.EJECUTORES` (`POST /api/chat`) | Criterios 21, 22 · `tests/test_agente.py` |
 | INV-05 | Herramientas de `agent.py` sobre `service.py` | Criterios 23, 24 · `tests/test_agente.py` |
 | INV-06 | `ingestar_conocimiento.buscar_conocimiento`, `cargar_documento` (`POST /api/conocimiento`) | Criterios 25, 26, 27 · `tests/test_agente.py`, `tests/test_conocimiento.py` |
+| INV-07 | `webhooks.enviar_notificacion_webhook`, `BackgroundTasks` en las rutas de `main.py` que reservan o cancelan, tabla `webhook_entregas` | Criterios 28 a 31 · `tests/test_webhooks.py` |
+| INV-08 | Bucle de `agent.responder` (`_bucle`, `_firma`) | Criterios 32, 33 · `tests/test_agente.py` |
+| INV-09 | Tabla `audit_logs` (`db.py`), `service.registrar_ejecucion_agente`, `POST /api/webhooks/externo`, `GET /api/audit-logs`, monitor de `prototipo-turnos.html` | Criterios 34 a 36 · `tests/test_auditoria_agente.py` |
 
 ---
 
@@ -942,6 +1025,30 @@ R-1 a R-3 se validaron con roturas de ejemplo: búsqueda que devuelve el peor fr
 
 Los tests no prueban la calidad de las respuestas del modelo real (redacción, si elige bien la herramienta). Eso se verifica a mano en el navegador.
 
+### 13.7 Confiabilidad, webhooks y auditoría del agente (§15, v3.1.0)
+
+Archivos: `backend/tests/test_webhooks.py`, `backend/tests/test_auditoria_agente.py` y los tests de INV-08 en `backend/tests/test_agente.py`. Valen TST-01, TST-02 y AGT-02, más:
+
+- **TST-04 — Webhooks sin red ni esperas reales.** Los tests NO DEBEN abrir conexiones HTTP reales ni dormir de verdad: el envío y la espera entre reintentos se reemplazan por dobles que registran cada intento, su timeout y cada espera pedida. `TestClient` ejecuta las `BackgroundTasks` antes de devolver la respuesta, así que los tests verifican el desacople comprobando que la respuesta y el commit no dependen del resultado del envío, no midiendo tiempos.
+
+| Criterio / regla | Qué se verifica | Test |
+|---|---|---|
+| 28 (INV-07) | Receptor que siempre falla (`5xx`, error de conexión, timeout): `201`, turno `CONFIRMADO`, 4 intentos con timeout 3 s, esperas `[1, 2, 4]`, mismo `evento_id`, fila `fallido`. Receptor colgado: el timeout corta cada intento. Error inesperado del envío o de la tabla `webhook_entregas`: la reserva no cambia. | `test_criterio_28_…`, `test_un_error_inesperado_…`, `test_si_no_se_puede_guardar_…` |
+| 29 (INV-07) | Éxito en el segundo intento: 2 intentos, espera `[1]`, fila `entregado`. `400`, `404`, `422` y `429` cortan sin reintentar (`rechazado`). | `test_criterio_29_…` |
+| 30 (INV-07) | Sin `WEBHOOK_NOTIFY_URL`: ningún intento, ninguna fila y aviso en consola. Una operación rechazada no notifica. | `test_criterio_30_…`, `test_una_operacion_rechazada_…` |
+| 31 (INV-07) | Cuerpo sin datos de contacto; un evento por turno cancelado por un bloqueo; el agente notifica solo lo que hizo con éxito, también si después falla el modelo. | `test_criterio_31_…`, `test_si_el_agente_falla_…` |
+| 32, 33 (INV-08) | Repetición idéntica (en vueltas seguidas, en la misma respuesta o con los argumentos en otro orden): no se ejecuta, no se vuelve a llamar al modelo y queda `circuit_breaker`. Repetir algo no consecutivo no corta. El corte conserva una reserva ya hecha. Límite de 5. | `test_criterio_32_…`, `test_criterio_33_…` y los siguientes en `test_agente.py` |
+| 34 a 36 (INV-09) | Una fila por ejecución (chat y webhook), con origen, actor, secuencia, pasos, latencia y estado. Cuerpo inválido o token incorrecto: sin fila. Error: fila con `codigo_error`. Tabla inmutable y con `CHECK`. `GET /api/audit-logs`: últimas 20, solo `ADMIN`. | `tests/test_auditoria_agente.py` |
+
+Las seis piezas centrales se validaron con una rotura de ejemplo, comprobando que algún test falla: detector de repetición apagado, reintento ante `4xx`, error registrado como `ok`, reserva sin notificación, token sin verificar y reintentos sin espera.
+
+**Tests existentes que cambian por INV-08.** Ninguna invariante anterior se relaja; cambia lo que el guion del modelo simulado puede pedir:
+
+| Test | Antes (v3.0.0) | Desde v3.1.0 |
+|---|---|---|
+| `test_limite_de_5_iteraciones_…` | El guion pedía `listar_servicios` 10 veces seguidas. | La segunda repetición idéntica dispara el circuit breaker. El guion alterna herramientas o argumentos distintos para seguir probando el límite de 5. |
+| `test_red_3_…` (R-3) | Dos `reservar_turno` idénticos devolvían `SLOT_UNAVAILABLE` las dos veces. | El primero devuelve `SLOT_UNAVAILABLE`; el segundo, idéntico, no se ejecuta (INV-08). La cantidad de turnos en SQLite sigue sin cambiar, que es lo que R-3 protege. |
+
 ---
 
 ## 14. Módulo Agente Asistente (`POST /api/chat`) y Base de Conocimiento (`POST /api/conocimiento`) (v3.0.0)
@@ -1026,7 +1133,7 @@ El agente **no es un rol nuevo ni un actor con privilegios**: actúa siempre com
 | Aspecto | Definición |
 |---|---|
 | Permisos | Todos, incluido el Anónimo. Sin `X-Usuario-Id`, el agente solo puede usar las herramientas públicas (§2.2); las demás devuelven `UNAUTHENTICATED` y el agente pide identificarse. Encabezado con usuario inexistente o inactivo: `401 UNAUTHENTICATED`, como en la §11.1. |
-| Límite de iteraciones | Como máximo 5 llamadas al modelo por solicitud (`config.AGENTE_MAX_ITERACIONES`). En la última, el modelo no puede pedir herramientas: tiene que responder con lo que ya obtuvo. Si igual pide una, no se ejecuta (INV-04) y la respuesta dice que no se pudo completar el pedido. Lo ya ejecutado queda en `tools_usadas`. |
+| Límite de iteraciones | Como máximo 5 llamadas al modelo por solicitud (`config.AGENTE_MAX_ITERACIONES`). En la última, el modelo no puede pedir herramientas: tiene que responder con lo que ya obtuvo. Si igual pide una, no se ejecuta (INV-04) y la respuesta dice que no se pudo completar el pedido. Lo ya ejecutado queda en `tools_usadas`. Desde v3.1.0 este límite forma parte de INV-08 (§15.2), que además corta las llamadas repetidas. |
 | Estado | El backend no guarda la conversación (D-14, §12.1). |
 | Atomicidad | Cada herramienta que escribe usa la transacción de su caso de uso (INV-03). La solicitud de chat **no** agrupa varias escrituras en una sola transacción. |
 
@@ -1106,3 +1213,189 @@ curl -X POST http://localhost:8000/api/conocimiento -H "X-Usuario-Id: <uuid de u
 - **AGT-01 — Clave fuera del repositorio.** La clave del modelo de lenguaje se lee de la variable de entorno definida en D-10, cargada desde el `.env` de la raíz. NO DEBE aparecer en el código, en Git, en los logs ni en ninguna respuesta de la API.
 - **AGT-02 — Tests sin red.** Los tests automáticos del agente NO DEBEN llamar al modelo real: usan un modelo simulado que pide herramientas de forma determinista. ChromaDB corre en un directorio temporal (extensión de TST-01).
 - **AGT-03 — Contrato del frontend.** Las rutas nuevas DEBEN usarse desde `prototipo-turnos.html`, porque la verificación I-2 de la §13.4 exige que el frontend y el backend expongan el mismo conjunto de rutas.
+
+---
+
+## 15. Módulo de Confiabilidad, Webhooks y Guardrails Operativos (v3.1.0)
+
+Cierre de la Fase 3: el sistema avisa a otros sistemas cuando cambia un turno, sin depender de ellos, y el agente queda acotado y auditado. Este módulo no cambia ninguna regla de negocio: agrega garantías alrededor de las que ya existen.
+
+### 15.1 Alcance
+
+| Incluido en v3.1.0 | Fuera de v3.1.0 |
+|---|---|
+| Notificación HTTP saliente de cada reserva y cancelación exitosa, con su resultado guardado en `webhook_entregas` (INV-07). | Cola persistente de notificaciones, reenvío manual y ruta de lectura de `webhook_entregas` (D-16, D-17). |
+| Corte del agente por repetición o por límite de iteraciones (INV-08). | Límites por usuario o por tiempo (*rate limiting*) del chat. |
+| Registro de cada ejecución del agente en `audit_logs` (INV-09) y su lectura con `GET /api/audit-logs` (D-20). | Responder por el canal externo: la respuesta del agente a un webhook entrante queda solo en el registro. |
+| Entrada del agente desde un sistema externo: `POST /api/webhooks/externo`, asíncrona. | Firma HMAC de webhooks entrantes y salientes (D-18, D-19). |
+| Monitor "🛡️ Monitor de Auditoría & Webhooks" en `prototipo-turnos.html`. | Filtros y paginación de la auditoría. |
+
+### 15.2 Reglas invariantes
+
+#### INV-07 — Desacoplamiento y Resiliencia de Webhooks
+
+> Toda reserva o cancelación exitosa debe disparar una notificación HTTP POST en segundo plano (`BackgroundTasks`) hacia la URL configurada en `WEBHOOK_NOTIFY_URL`. El fallo o timeout del servicio externo NUNCA debe revertir ni bloquear la transacción en SQLite. Debe ejecutar hasta 3 reintentos con espera exponencial (exponential backoff: 1s, 2s, 4s) y timeout estricto de 3 segundos por intento.
+
+- **Qué dispara un evento.** Solo una operación confirmada (*commit*) en `turnos.db`:
+
+| Operación exitosa | Evento | `origen` |
+|---|---|---|
+| `POST /api/turnos` → `201` | `turno.reservado` | `api_rest` |
+| `POST /api/turnos/{id}/cancelar` → `200` | `turno.cancelado` | `api_rest` |
+| `POST /api/bloqueos` confirmado → `201`, por cada turno en `turnos_cancelados` | `turno.cancelado` | `api_rest` |
+| `reservar_turno` / `cancelar_turno` del agente con `ok = true` | `turno.reservado` / `turno.cancelado` | `chat_web` o `webhook_externo` |
+
+  Una operación rechazada (cualquier error de la §7) NO DEBE disparar ningún evento. Completar, marcar ausente y el resto de las rutas tampoco disparan eventos en v3.1.0.
+- **Después del commit, fuera de la transacción.** El envío DEBE programarse con `BackgroundTasks` en la ruta de `main.py`, después de que el caso de uso confirmó su transacción (INV-03). La tarea en segundo plano NO DEBE usar la conexión a SQLite de la solicitud ni abrir transacciones.
+- **Nunca revierte ni bloquea.** La respuesta HTTP de la operación (código y cuerpo) DEBE ser la misma que en la v3.0.0, se entregue o no la notificación. Ningún error del envío (timeout, conexión rechazada, `5xx`, cuerpo inválido, URL mal formada) DEBE propagarse a la solicitud, modificar `turnos.db` ni impedir otras solicitudes.
+- **Reintentos.** Como máximo **4 intentos**: el inicial y 3 reintentos. Antes de cada reintento se espera **1 s, 2 s y 4 s**, en ese orden. Cada intento tiene un **timeout total de 3 s** (conexión y respuesta).
+
+| Resultado del intento | Acción |
+|---|---|
+| `2xx` | Entregado (`entregado`). No hay más intentos. |
+| Timeout, error de red o HTTP `>= 500` | Se reintenta, si quedan intentos. |
+| Cualquier otro código (`1xx`, `3xx`, `4xx`, incluido `429`) | Rechazado por el receptor (`rechazado`), sin reintentos. |
+| 4 intentos fallidos | Falla definitiva (`fallido`). No se hace nada más. |
+
+  Cada intento se escribe en la consola del servidor. El resultado final se guarda en `webhook_entregas` (§15.3, D-17).
+
+- **Sin URL, sin envío.** Si `WEBHOOK_NOTIFY_URL` no está definida o está vacía, la tarea lo informa en consola y termina sin enviar ni guardar nada. La operación funciona igual.
+- **Duplicados.** Cada evento lleva un `evento_id` (UUID) que se repite igual en todos sus intentos, para que el receptor pueda descartar duplicados (D-16).
+
+#### INV-08 — Guardrail Anti-Bucle y Circuit Breaker
+
+> El bucle de razonamiento del agente (`agent.py`) debe tener un límite máximo de 5 iteraciones y detectar llamadas repetidas idénticas (misma herramienta y mismos parámetros consecutivos), cortando la ejecución de inmediato con un mensaje de fallback seguro sin consumir tokens extra.
+
+- **Límite.** Como máximo 5 llamadas al modelo por ejecución (`config.AGENTE_MAX_ITERACIONES`), con las reglas de la §14.3: en la última no se ofrecen herramientas, y si el modelo igual pide una, no se ejecuta.
+- **Llamada repetida.** El agente compara cada herramienta que pide el modelo con la **inmediatamente anterior** de la misma ejecución, en el orden en que se piden, incluidas las de una misma respuesta del modelo. Son idénticas si tienen el mismo nombre y los mismos argumentos, comparados como JSON canónico (claves ordenadas, sin espacios). Da igual si la anterior terminó bien o con error: repetir un `reservar_turno` que devolvió `SLOT_UNAVAILABLE` también es una repetición.
+- **Corte inmediato.** El agente revisa cada respuesta del modelo **antes** de ejecutar sus herramientas. Si encuentra una repetición, DEBE:
+  1. no ejecutar ninguna de las herramientas de esa respuesta, ni la repetida ni las demás;
+  2. no volver a llamar al modelo (cero tokens adicionales);
+  3. responder `200` con el **mensaje de corte seguro**, un texto fijo que no afirma ninguna reserva ni cancelación: *"No pude completar tu pedido de forma segura. Si querés, contame de nuevo qué necesitás o consultá en recepción."*;
+  4. conservar en `tools_usadas` las herramientas ya ejecutadas (INV-04);
+  5. registrar la ejecución en `audit_logs` con `estado = circuit_breaker` (INV-09).
+- **Iteración agotada.** Si el modelo pide una herramienta en la quinta llamada, el resultado es el mismo que un corte: no se ejecuta, la respuesta dice que no se pudo completar el pedido (`MENSAJE_LIMITE`) y el estado es `circuit_breaker`.
+- El corte NO DEBE deshacer lo ya ejecutado: si antes del corte se confirmó una reserva, esa reserva existe, figura en `tools_usadas` y ya disparó su evento (INV-07).
+
+#### INV-09 — Trazabilidad y Auditoría Persistente
+
+> Toda ejecución del agente (iniciada por chat o por webhook externo) debe registrar en una tabla `audit_logs` en SQLite: timestamp, origen (`chat_web` o `webhook_externo`), prompt recibido, secuencia de herramientas invocadas, cantidad de pasos, latencia en milisegundos y estado final (`ok`, `error` o `circuit_breaker`).
+
+- **Qué es una ejecución.** Cada llamada a `agent.responder` desde `POST /api/chat` o, en segundo plano, desde `POST /api/webhooks/externo`. Una solicitud rechazada antes de llegar al agente (`401` por encabezado o token inválido, `403`, `422` por cuerpo mal formado) no es una ejecución y NO DEBE registrarse.
+- **Una fila por ejecución, siempre.** Se registra al terminar, también cuando termina en error: el registro se hace en un bloque `finally` antes de devolver la respuesta o de propagar el `503`.
+- **Transacción propia.** La fila se escribe en su propia transacción, con `service.registrar_ejecucion_agente` (ARQ-05), después de las transacciones de las herramientas. Por eso no puede revertir una reserva ya confirmada. Si la escritura de la fila falla, la respuesta al usuario no cambia y el fallo se escribe en el log del servidor: una reserva confirmada no se informa como fallida.
+- **Estado final.**
+
+| `estado` | Cuándo | `codigo_error` |
+|---|---|---|
+| `ok` | El agente devolvió una respuesta: normal, abstención (INV-06), rechazo del modelo, o explicación de un error de negocio de una herramienta (INV-05). | `null` |
+| `circuit_breaker` | Corte por llamada repetida o por pedir herramientas en la última iteración (INV-08). | `null` |
+| `error` | La ejecución no pudo producir una respuesta: `503 AGENT_UNAVAILABLE` (modelo caído o sin clave) o una excepción inesperada. | El código de la §7, o `INTERNAL_ERROR` si no tiene código. |
+
+- **Inmutable.** Las filas de `audit_logs` NO DEBEN modificarse ni borrarse: la base lo impide con triggers, igual que en `auditoria_evento` (RN-08).
+- **Sin secretos.** La fila NO DEBE contener la clave del modelo (AGT-01), el token del webhook entrante, el historial de la conversación ni los resultados de las herramientas. Guarda el `prompt` del mensaje actual y, por herramienta, su nombre, sus argumentos y si terminó bien (`ok` / `codigo`).
+
+### 15.3 Notificación saliente (INV-07)
+
+`POST {WEBHOOK_NOTIFY_URL}` con `Content-Type: application/json` y el encabezado `X-Evento-Id: <evento_id>`.
+
+```json
+{
+  "evento_id": "7c1e0b9a-…",
+  "evento": "turno.reservado",
+  "ocurrido_en": "2026-12-03T13:00:05Z",
+  "origen": "chat_web",
+  "turno": {
+    "id": "a3f2…", "servicio_id": "e4f5…", "profesional_id": "b2c3…", "cliente_id": "d4e5…",
+    "inicio": "2026-12-03T13:00:00Z", "fin": "2026-12-03T13:45:00Z", "estado": "CONFIRMADO"
+  }
+}
+```
+
+- `turno` usa la representación de la §11.2, pero **solo** con esos campos: sin nombres, emails ni teléfonos (RBAC-04, D-19). En `turno.cancelado`, `estado = CANCELADO`; el motivo no se envía.
+- `ocurrido_en` es el instante del commit, en UTC.
+- Configuración, en el `.env` de la raíz:
+
+| Variable | Obligatoria | Uso |
+|---|---|---|
+| `WEBHOOK_NOTIFY_URL` | No | Destino de las notificaciones. Sin valor, INV-07 no envía nada. |
+| `WEBHOOK_INBOUND_TOKEN` | No | Token de `POST /api/webhooks/externo` (§15.4). Sin valor, un sistema externo recibe `503 WEBHOOK_UNAVAILABLE`; la simulación de un `ADMIN` sigue funcionando. |
+
+Los parámetros fijos de INV-07 (4 intentos, esperas de 1, 2 y 4 s, timeout de 3 s) van en `config.py`, no en el `.env`.
+
+**Tabla `webhook_entregas`** (D-17): una fila por evento, escrita después del último intento.
+
+| Columna | Tipo SQLite | Restricción | Contenido |
+|---|---|---|---|
+| `id` | `TEXT` | `PRIMARY KEY` | El `evento_id`. |
+| `evento` | `TEXT` | `CHECK (evento IN ('turno.reservado', 'turno.cancelado'))` | Tipo de evento. |
+| `turno_id` | `TEXT` | `NOT NULL`, `REFERENCES turno(id)` | Turno notificado. |
+| `origen` | `TEXT` | `CHECK (origen IN ('api_rest', 'chat_web', 'webhook_externo'))` | Quién hizo la operación. |
+| `estado` | `TEXT` | `CHECK (estado IN ('entregado', 'rechazado', 'fallido'))` | Resultado final. |
+| `intentos` | `INTEGER` | `CHECK (intentos BETWEEN 1 AND 4)` | Intentos hechos. |
+| `ultimo_status` | `INTEGER` | Nulo si el último intento no tuvo respuesta | Código HTTP del último intento. |
+| `ultimo_error` | `TEXT` | Nulo si hubo respuesta | `timeout de 3 s` o el tipo de error de red. |
+| `registrado_en` | `TEXT` | `NOT NULL` | Instante en que se guardó el resultado, UTC. |
+
+No guarda la URL ni el cuerpo enviado. Los triggers `trg_webhook_entregas_sin_update` y `trg_webhook_entregas_sin_borrado` la hacen inmutable.
+
+### 15.4 `POST /api/webhooks/externo` — Mensaje desde un canal externo
+
+Permite que otro sistema (por ejemplo, WhatsApp) le envíe al agente el mensaje de una persona. Es la única entrada con `origen = webhook_externo`.
+
+```json
+{ "canal": "whatsapp", "remitente": "+5491155550101", "mensaje": "¿Atienden OSDE?" }
+```
+
+| Aspecto | Definición |
+|---|---|
+| Cuerpo | `canal` (1 a 30 caracteres), `remitente` (1 a 50) y `mensaje` (1 a 2000); ninguno compuesto solo por espacios; sin campos extra. Si no: `422 VALIDATION_ERROR`. |
+| Autenticación | Encabezado `X-Webhook-Token` igual a `WEBHOOK_INBOUND_TOKEN` (D-18). Falta o no coincide: `401 UNAUTHENTICATED`. Variable sin configurar: `503 WEBHOOK_UNAVAILABLE`. **Simulación:** con `X-Usuario-Id` de un `ADMIN` no hace falta el token (lo usa el monitor); con otro rol, `403 FORBIDDEN`. En todos estos rechazos el agente no se ejecuta ni se registra nada. |
+| Actor del agente | El usuario activo cuyo `telefono` coincide con `remitente`, después de quitar espacios, guiones, puntos y paréntesis. Si no hay ninguno, el agente actúa como Anónimo (§14.3). En la simulación, el actor también sale del `remitente`, no del `ADMIN`. |
+| Respuesta | `202 {"status": "procesando"}` de inmediato. El agente se ejecuta después, en una tarea de `BackgroundTasks`, con su propia conexión a la base. |
+| Resultado | Queda en `audit_logs` (INV-09). Las reservas y cancelaciones que haga notifican con `origen = webhook_externo` (INV-07). Si el agente falla, la fila registra `estado = error`; el sistema externo ya recibió el `202`. |
+| Historial | No tiene (D-14): cada mensaje entrante es una ejecución independiente. |
+
+**`GET /api/audit-logs`** (D-20): solo `ADMIN`. Devuelve las últimas 20 filas de `audit_logs` (`config.AUDIT_LOGS_LIMITE`), de la más nueva a la más vieja, con los campos de la §15.5 y `herramientas` como lista. `CLIENTE` o `PROFESIONAL`: `403 FORBIDDEN`. Sin actor: `401 UNAUTHENTICATED`.
+
+**Monitor en el frontend.** `prototipo-turnos.html` tiene un panel colapsable "🛡️ Monitor de Auditoría & Webhooks", debajo del asistente:
+- Muestra hora, origen, mensaje, herramientas, pasos, latencia y estado de cada ejecución.
+- Mientras está abierto, consulta `GET /api/audit-logs` cada 4 segundos.
+- El botón "Simular Mensaje Entrante (Webhook)" envía un mensaje de WhatsApp como si viniera del teléfono de un cliente, o de un número desconocido.
+- Si una ejecución por webhook reservó o canceló un turno, recarga la agenda.
+- Con un usuario que no es `ADMIN`, avisa que el servidor responde `403`.
+
+### 15.5 Tabla `audit_logs` (INV-09)
+
+| Columna | Tipo SQLite | Restricción | Contenido |
+|---|---|---|---|
+| `id` | `TEXT` | `PRIMARY KEY` | UUID de la ejecución. |
+| `timestamp` | `TEXT` | `NOT NULL` | Inicio de la ejecución, ISO 8601 en UTC (`reloj.ahora()`). |
+| `origen` | `TEXT` | `NOT NULL`, `CHECK (origen IN ('chat_web', 'webhook_externo'))` | Ruta que inició la ejecución. |
+| `actor_id` | `TEXT` | `REFERENCES usuario(id)`; nulo si es Anónimo | Usuario por el que actuó el agente. |
+| `prompt` | `TEXT` | `NOT NULL`, `CHECK (length(prompt) BETWEEN 1 AND 2000)` | El `mensaje` recibido, sin el historial. |
+| `herramientas` | `TEXT` | `NOT NULL`, `DEFAULT '[]'`, `CHECK (json_valid(herramientas))` | Secuencia JSON en orden de ejecución: `[{"herramienta", "argumentos", "ok", "codigo"}]`. En un corte por repetición, la llamada bloqueada se agrega al final con `ok = false` y `codigo = "CIRCUIT_BREAKER"` (marca de auditoría, no es un error HTTP de la §7). |
+| `pasos` | `INTEGER` | `NOT NULL`, `CHECK (pasos BETWEEN 0 AND 5)` | Llamadas al modelo hechas. `0` si falló antes de la primera (por ejemplo, falta la clave). |
+| `latencia_ms` | `INTEGER` | `NOT NULL`, `CHECK (latencia_ms >= 0)` | Desde que el agente recibe el mensaje hasta que tiene la respuesta o el error, medido con reloj monotónico. |
+| `estado` | `TEXT` | `NOT NULL`, `CHECK (estado IN ('ok', 'error', 'circuit_breaker'))` | Estado final (§15.2). |
+| `codigo_error` | `TEXT` | `CHECK ((estado = 'error') = (codigo_error IS NOT NULL))` | Código de la §7 o `INTERNAL_ERROR`; nulo si el estado no es `error`. |
+
+- Índice `idx_audit_logs_timestamp` sobre `timestamp`, para consultar por período.
+- Triggers `trg_audit_logs_sin_update` y `trg_audit_logs_sin_borrado`: rechazan `UPDATE` y `DELETE` (inmutabilidad).
+- La tabla se crea con `CREATE TABLE IF NOT EXISTS` al arrancar: una `turnos.db` existente la recibe sin perder datos.
+
+Ejemplo de fila tras una reserva por chat:
+
+| `timestamp` | `origen` | `prompt` | `herramientas` | `pasos` | `latencia_ms` | `estado` |
+|---|---|---|---|---|---|---|
+| `2026-12-03T12:58:10Z` | `chat_web` | `Reservame dermatología el jueves 10:00` | `[{"herramienta":"listar_servicios",…,"ok":true}, {"herramienta":"consultar_disponibilidad",…,"ok":true}, {"herramienta":"reservar_turno",…,"ok":true}]` | 4 | 8421 | `ok` |
+
+### 15.6 Ubicación en la arquitectura (§12)
+
+| Capa | Qué se agrega | Regla |
+|---|---|---|
+| Presentación | `MonitorAuditoria` en `prototipo-turnos.html` y las llamadas `Api.auditLogs` y `Api.simularWebhook`. | ARQ-01: solo por HTTP. El navegador no conoce `WEBHOOK_INBOUND_TOKEN`. |
+| Negocio, adaptador HTTP | En `main.py`: `BackgroundTasks` en las rutas que reservan o cancelan y en `POST /api/chat`, que programa un evento por cada `reservar_turno` / `cancelar_turno` exitoso de `tools_usadas`, también si después el agente termina en error. Rutas `POST /api/webhooks/externo` (con su verificación de token y la tarea que ejecuta al agente) y `GET /api/audit-logs`. | Programa el envío solo después de que el caso de uso devolvió (commit hecho). |
+| Negocio, núcleo | `webhooks.py`: arma el evento, lo envía con `httpx` y reintentos, y guarda el resultado. `agent.py`: detección de repetición, conteo de pasos, latencia y registro de la ejecución. En `service.py`: `registrar_ejecucion_agente`, `listar_audit_logs`, `registrar_entrega_webhook` y `usuario_por_telefono`. | `webhooks.py` NO DEBE importar `fastapi` ni ejecutar SQL: guarda con `service.registrar_entrega_webhook` y su propia conexión (ARQ-05). `agent.py` escribe `audit_logs` solo a través de `service.py`. |
+| Datos | Tablas `audit_logs` y `webhook_entregas`, su índice y sus triggers en `db.py`. | ARQ-06: `db.py` sigue sin importar módulos del proyecto. |
+| Transversal | En `config.py`: `WEBHOOK_INTENTOS = 4`, `WEBHOOK_ESPERAS = (1, 2, 4)`, `WEBHOOK_TIMEOUT = 3`, `AUDIT_LOGS_LIMITE = 20`. | Los tests reemplazan el envío y la espera (TST-04). |

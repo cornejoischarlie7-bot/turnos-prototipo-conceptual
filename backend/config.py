@@ -41,3 +41,10 @@ AGENTE_MAX_ITERACIONES = 5    # llamadas al modelo por cada POST /api/chat
 AGENTE_MAX_TOKENS = 16000
 CHAT_MENSAJE_MAX = 2000
 CHAT_HISTORIAL_MAX = 20
+
+# ---------------------------------------------------------------- Fase 3, Clase 7 (spec §15)
+# INV-07: la URL (WEBHOOK_NOTIFY_URL) y el token de entrada (WEBHOOK_INBOUND_TOKEN) van en el .env.
+WEBHOOK_INTENTOS = 4               # 1 intento + 3 reintentos
+WEBHOOK_ESPERAS = (1, 2, 4)        # segundos antes de cada reintento (backoff exponencial)
+WEBHOOK_TIMEOUT = 3                # segundos, total por intento
+AUDIT_LOGS_LIMITE = 20             # GET /api/audit-logs: últimas N ejecuciones del agente

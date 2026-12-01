@@ -8,11 +8,16 @@ Reglas que cumple este módulo:
   resultado de la herramienta y el modelo lo explica.
 - INV-06: las consultas documentales usan `consultar_politicas` (ChromaDB, Top-K por similitud coseno).
 - AGT-01: la clave se lee de ANTHROPIC_API_KEY (cargada desde el .env de la raíz) y no se muestra nunca.
+- INV-08 (§15.2): como máximo 5 llamadas al modelo; si pide dos veces seguidas la misma herramienta con los mismos
+  argumentos, corta sin ejecutarla y sin volver a llamar al modelo.
+- INV-09 (§15.2): cada ejecución deja una fila en `audit_logs` (vía `service.py`), también si termina en error.
 
 No importa `fastapi` (ARQ-04) ni `sqlite3`: recibe la conexión ya abierta por `main.py`.
 """
 import json
+import logging
 import os
+import time as cronometro
 from datetime import date, datetime, time, timedelta
 
 import config
@@ -111,6 +116,11 @@ HERRAMIENTAS = [
 MENSAJE_LIMITE = ("No pude completar el pedido en los pasos disponibles. ¿Podés decirme de nuevo qué necesitás, "
                   "con el servicio, el día y la hora?")
 MENSAJE_RECHAZO = "No puedo ayudarte con ese pedido. Si necesitás algo sobre tus turnos o el centro, contame."
+MENSAJE_BUCLE = ("No pude completar tu pedido de forma segura. Si querés, contame de nuevo qué necesitás "
+                 "o consultá en recepción.")                                         # INV-08: corte por repetición
+CODIGO_BUCLE = "CIRCUIT_BREAKER"        # marca de auditoría en audit_logs.herramientas (no es un error HTTP)
+
+log = logging.getLogger("turnos.agente")
 
 _cliente_anthropic = None
 
@@ -302,36 +312,99 @@ def _llamar(cliente, actor, mensajes: list, ultima: bool):
         raise ErrorDominio("AGENT_UNAVAILABLE", f"El asistente no está disponible en este momento ({type(e).__name__}).") from e
 
 
-def responder(conn, actor, mensaje: str, historial=(), cliente=None) -> dict:
-    """Atiende un mensaje del chat. Devuelve `{respuesta, tools_usadas, fuentes}` (§14.3)."""
+def _firma(nombre: str, args) -> str:
+    """INV-08: dos llamadas son idénticas si coinciden el nombre y los argumentos como JSON canónico."""
+    return nombre + json.dumps(args if isinstance(args, dict) else {}, sort_keys=True, separators=(",", ":"),
+                               ensure_ascii=False)
+
+
+class _Ejecucion:
+    """Lo que INV-09 registra de una ejecución: pasos, herramientas en orden y estado final."""
+
+    def __init__(self):
+        self.pasos = 0
+        self.herramientas: list[dict] = []
+        self.tools_usadas: list[dict] = []      # lo ejecutado, por si la ejecución termina en error (INV-07)
+        self.estado, self.codigo_error = "ok", None
+
+    def anotar(self, registro: dict) -> None:
+        self.herramientas.append({k: registro[k] for k in ("herramienta", "argumentos", "ok", "codigo")})
+
+
+def responder(conn, actor, mensaje: str, historial=(), cliente=None, origen: str = "chat_web") -> dict:
+    """Atiende un mensaje. Devuelve `{respuesta, tools_usadas, fuentes}` (§14.3) y lo registra en `audit_logs`.
+
+    `origen` es `chat_web` (POST /api/chat) o `webhook_externo` (POST /api/webhooks/externo).
+    """
+    ejecucion = _Ejecucion()
+    inicio = cronometro.perf_counter()
+    try:
+        return _bucle(conn, actor, mensaje, historial, cliente, ejecucion)
+    except ErrorDominio as e:
+        ejecucion.estado, ejecucion.codigo_error = "error", e.codigo
+        e.tools_usadas = ejecucion.tools_usadas   # una reserva hecha antes del error igual se notifica (INV-07)
+        raise
+    except Exception:
+        ejecucion.estado, ejecucion.codigo_error = "error", "INTERNAL_ERROR"
+        raise
+    finally:
+        latencia_ms = round((cronometro.perf_counter() - inicio) * 1000)
+        try:
+            service.registrar_ejecucion_agente(
+                conn, origen=origen, actor_id=actor["id"] if actor is not None else None, prompt=mensaje,
+                herramientas=ejecucion.herramientas, pasos=ejecucion.pasos, latencia_ms=latencia_ms,
+                estado=ejecucion.estado, codigo_error=ejecucion.codigo_error)
+        except Exception as e:   # noqa: BLE001 — INV-09: la respuesta no cambia si falla el registro
+            log.error("No se pudo registrar la ejecución del agente en audit_logs (%s)", type(e).__name__)
+            print(f"[agente] no se pudo registrar en audit_logs ({type(e).__name__})", flush=True)
+
+
+def _bucle(conn, actor, mensaje: str, historial, cliente, ejecucion: _Ejecucion) -> dict:
     cliente = cliente or _cliente()
     ctx = _Contexto(conn, actor)
     mensajes = _mensajes(historial, mensaje)
-    tools_usadas: list[dict] = []
+    tools_usadas: list[dict] = ejecucion.tools_usadas
     fuentes: dict[str, dict] = {}
+    anterior = None                     # firma de la última herramienta pedida (INV-08)
+
+    def salida(respuesta: str, estado: str = "ok") -> dict:
+        ejecucion.estado = estado
+        return {"respuesta": respuesta, "tools_usadas": tools_usadas, "fuentes": list(fuentes.values())}
 
     for vuelta in range(config.AGENTE_MAX_ITERACIONES):
         ultima = vuelta == config.AGENTE_MAX_ITERACIONES - 1
+        ejecucion.pasos += 1
         resp = _llamar(cliente, actor, mensajes, ultima)
         if resp.stop_reason == "refusal":
-            return {"respuesta": MENSAJE_RECHAZO, "tools_usadas": tools_usadas, "fuentes": list(fuentes.values())}
+            return salida(MENSAJE_RECHAZO)
         pedidos = [b for b in resp.content if b.type == "tool_use"]
         if pedidos and ultima:
-            # Sin vuelta siguiente no se podría informar el resultado: no se ejecuta nada (INV-04).
-            return {"respuesta": MENSAJE_LIMITE, "tools_usadas": tools_usadas, "fuentes": list(fuentes.values())}
+            # Sin vuelta siguiente no se podría informar el resultado: no se ejecuta nada (INV-04, INV-08).
+            return salida(MENSAJE_LIMITE, "circuit_breaker")
         if not pedidos:
             texto = "\n\n".join(b.text for b in resp.content if b.type == "text").strip()
-            return {"respuesta": texto or MENSAJE_LIMITE, "tools_usadas": tools_usadas, "fuentes": list(fuentes.values())}
+            return salida(texto or MENSAJE_LIMITE)
+
+        # INV-08: si en esta respuesta hay una llamada idéntica a la inmediatamente anterior, no se ejecuta
+        # ninguna de las que pidió y no se vuelve a llamar al modelo.
+        firmas = [_firma(p.name, p.input) for p in pedidos]
+        for k, firma in enumerate(firmas):
+            if firma == (firmas[k - 1] if k else anterior):
+                ejecucion.anotar({"herramienta": pedidos[k].name, "ok": False, "codigo": CODIGO_BUCLE,
+                                  "argumentos": pedidos[k].input if isinstance(pedidos[k].input, dict) else {}})
+                return salida(MENSAJE_BUCLE, "circuit_breaker")
+        anterior = firmas[-1]
 
         mensajes.append({"role": "assistant", "content": resp.content})
         resultados = []
         for pedido in pedidos:
             registro, contenido, es_error = _ejecutar(ctx, pedido.name, pedido.input)
             tools_usadas.append(registro)
+            ejecucion.anotar(registro)
             if registro["herramienta"] == "consultar_politicas" and registro["ok"]:
                 for f in registro["resultado"]:
                     fuentes.setdefault(f["fragmento_id"], f)
             resultados.append({"type": "tool_result", "tool_use_id": pedido.id, "content": contenido, "is_error": es_error})
         mensajes.append({"role": "user", "content": resultados})
 
-    return {"respuesta": MENSAJE_LIMITE, "tools_usadas": tools_usadas, "fuentes": list(fuentes.values())}
+    return salida(MENSAJE_LIMITE, "circuit_breaker")

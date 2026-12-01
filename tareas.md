@@ -355,6 +355,40 @@ Pedido en dos partes: primero la documentación (base de conocimiento y §14 con
 - [x] B18.13 `preparacion_ecografías.md`: preparación por tipo de ecografía, para la carga en vivo. Recuperación verificada con 8 preguntas: la sección correcta siempre queda entre los 3 fragmentos que recibe el agente.
 - [ ] B18.9 Evaluar un modelo de embeddings multilingüe (D-11): el actual separa poco la respuesta del ruido en español.
 
+# Fase 3 del curso — Clase 7: Agentes confiables ([spec.md](spec.md) v3.1.0 §15)
+
+Pedido en dos partes: primero la spec (INV-07 a INV-09), después el código. Las diferencias entre los pedidos y la spec están en el historial de cambios de la v3.1.0.
+
+## Fase B19 — Spec de confiabilidad
+
+- [x] B19.1 spec.md v3.1.0: §15 con INV-07 (webhooks desacoplados con reintentos), INV-08 (anti-bucle) e INV-09 (auditoría del agente); entidades `AuditLog` y `WebhookEntrega` en la §4; código `WEBHOOK_UNAVAILABLE`; criterios 28 a 36; decisiones D-16 a D-20; §13.7.
+
+## Fase B20 — Implementación
+
+- [x] B20.1 `requirements.txt` con `httpx==0.29.0` (ya instalada como dependencia de `anthropic`); `pip check` sin conflictos.
+- [x] B20.2 `webhooks.py`: `enviar_notificacion_webhook(evento, payload)` asíncrona con `httpx`. Lee `WEBHOOK_NOTIFY_URL` del `.env`; si está vacía, lo avisa en consola y no envía nada. Hasta 4 intentos (esperas de 1, 2 y 4 s), con un límite estricto de 3 s por intento (`asyncio.wait_for`). Reintenta ante error de red, timeout o `>= 500`. Escribe cada intento en consola y guarda el resultado final en `webhook_entregas`. El cuerpo no lleva datos de contacto.
+- [x] B20.3 `agent.py`: INV-08 revisa cada respuesta del modelo antes de ejecutarla. Si hay una llamada idéntica a la anterior, no ejecuta nada, no vuelve a llamar al modelo y responde un mensaje fijo. INV-09 registra cada ejecución en `audit_logs` dentro de un `finally`, con pasos, latencia, secuencia de herramientas y estado, también cuando termina en error.
+- [x] B20.4 `main.py`: `BackgroundTasks` en reservar, cancelar, bloqueo con cancelaciones y `POST /api/chat`, incluso si el agente falla después de reservar. Rutas nuevas `POST /api/webhooks/externo` (`202 {"status": "procesando"}`, el agente corre en segundo plano) y `GET /api/audit-logs` (últimas 20, solo `ADMIN`). Versión 3.1.0.
+- [x] B20.5 `db.py`: tablas `audit_logs` y `webhook_entregas` con `CHECK`, índice y triggers de inmutabilidad. Se crean con `IF NOT EXISTS`, así que una `turnos.db` existente las recibe sin perder datos.
+- [x] B20.6 `prototipo-turnos.html`: panel colapsable "🛡️ Monitor de Auditoría & Webhooks". Muestra las últimas ejecuciones (hora, origen, mensaje, herramientas, pasos, latencia y estado) y las actualiza cada 4 s mientras está abierto. Tiene el botón "Simular Mensaje Entrante (Webhook)" y recarga la agenda si una ejecución por webhook reservó o canceló.
+- [x] B20.7 Tests sin red ni esperas reales (TST-04):
+  - `test_webhooks.py` (15) y `test_auditoria_agente.py` (35).
+  - 6 tests de INV-08 en `test_agente.py`.
+  - `test_limite_…`, `test_red_3_…` y `test_esquema_solo_tablas_de_la_spec` actualizados.
+  - Suite completa: 319 pruebas en verde.
+  - Validados con 6 roturas de ejemplo: cada una hace fallar algún test.
+- [x] B20.8 Prueba de `httpx` real contra un receptor local, sobre una base temporal:
+  - `200` → entregado.
+  - `503` y después `200` → entregado en 2 intentos (1,1 s).
+  - Puerto cerrado → fallido en 4 intentos (15 s: en Windows cada conexión rechazada tarda unos 2 s, más las esperas de 1, 2 y 4 s).
+- [x] B20.11 `plan.md` v3.1.0, que estaba en la 2.2.0:
+  - §10, agente y base de conocimiento (Clase 6).
+  - §11, webhooks, anti-bucle y auditoría (Clase 7), con un diagrama de secuencia del aviso saliente.
+  - §12, módulos por capa, grafo de dependencias y comprobaciones ARQ al cierre de la Fase 3: las ocho dan el resultado esperado.
+  - Tablas nuevas en la §4 del plan.
+- [ ] B20.9 (pendiente, la hace el usuario más adelante) Prueba en el navegador: monitor, simulación de webhook con el modelo real y aparición de la fila en la tabla.
+- [x] B20.10 TST-03: `test_turnos.py` en 1,50 a 1,56 s con la máquina libre (3 corridas), por debajo de los 2 s. Una medición anterior dio 3,9 a 5,5 s, pero el commit anterior, sin estos cambios, tardaba lo mismo en ese momento: era la carga de la máquina.
+
 ## Pendientes fuera de v2.1.0
 
 - [ ] Endpoint de usuarios (hoy la lista sigue local en el frontend).

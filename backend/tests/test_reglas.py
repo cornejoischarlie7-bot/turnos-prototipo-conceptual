@@ -229,9 +229,11 @@ def test_trigger_historial_inmutable(conn):
 
 def test_esquema_solo_tablas_de_la_spec(conn):
     tablas = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    assert tablas == {"usuario", "servicio", "turno", "horario_laboral", "bloqueo", "auditoria_evento"}
+    assert tablas == {"usuario", "servicio", "turno", "horario_laboral", "bloqueo", "auditoria_evento",
+                      "audit_logs", "webhook_entregas"}                                     # §4.1, v3.1.0
     campos = [r[1] for r in conn.execute("PRAGMA table_info(turno)")]
     assert campos == list(service.CAMPOS_TURNO)
+    assert [r[1] for r in conn.execute("PRAGMA table_info(audit_logs)")] == list(service.CAMPOS_AUDIT_LOG)
 
 
 def test_pragmas(conn):

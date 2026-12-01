@@ -27,6 +27,7 @@ HTTP = {
     "AGENT_UNAVAILABLE": 503,            # §14.3
     "KNOWLEDGE_BASE_UNAVAILABLE": 503,   # §14.4, INV-06
     "INVALID_DOCUMENT": 422,             # §14.4
+    "WEBHOOK_UNAVAILABLE": 503,          # §15.4
 }
 
 
