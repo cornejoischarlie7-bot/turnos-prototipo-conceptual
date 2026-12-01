@@ -392,7 +392,7 @@ Pedido en dos partes: primero la spec (INV-07 a INV-09), después el código. La
   - webhook entrante: `202` y registro visible en `GET /api/audit-logs`.
 
   `pytest -v`: 322 pruebas en verde (turnos 18, agente 34, confiabilidad 3, webhooks 15, auditoría del agente 35 y el resto de la suite).
-- [ ] B20.9 (pendiente, la hace el usuario más adelante) Prueba en el navegador: monitor, simulación de webhook con el modelo real y aparición de la fila en la tabla.
+- [x] B20.9 (verificada por el usuario el 2026-12-01; en `audit_logs` quedaron dos chats `ok` y un `webhook_externo` `ok` con 2 pasos y 5,7 s) Prueba en el navegador: monitor, simulación de webhook con el modelo real y aparición de la fila en la tabla.
 - [x] B20.10 TST-03: `test_turnos.py` en 1,50 a 1,56 s con la máquina libre (3 corridas), por debajo de los 2 s. Una medición anterior dio 3,9 a 5,5 s, pero el commit anterior, sin estos cambios, tardaba lo mismo en ese momento: era la carga de la máquina.
 
 ## Pendientes fuera de v2.1.0
